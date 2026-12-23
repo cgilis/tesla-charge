@@ -38,5 +38,8 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 
 ## Release
 
-Actions -> Release -> Run workflow met het volgende P1-versienummer. Nieuwe versie van
-de scheduler: `version` in `firmware.yaml` aanpassen.
+Deze repo is privé. Elke push naar main bouwt de firmware en publiceert ze in de publieke
+repo `cgilis/tesla-charge-releases` (secret `RELEASES_TOKEN`, fine-grained token met
+Contents read/write op die repo). Versie: `<scheduler>-p1.<run_number>`. De bordjes halen
+de manifest daar; een privé-repo kunnen ze niet lezen zonder sleutel in de firmware.
+Nieuwe versie van de scheduler: `version` in `firmware.yaml` aanpassen.
