@@ -1,6 +1,6 @@
 # Tesla BLE Scheduler + P1-lastbeheer via HomeWizard
 # Bouwt op github.com/zygimantas/esphome-tesla-ble-scheduler (AGPL-3.0).
-# Releases van deze repo bouwt GitHub Actions; het bordje haalt ze zelf binnen.
+# Releases van deze repo bouwt GitHub Actions; het bordje haalt ze zelf binnen (knop Update).
 external_components:
   - components: [scheduler]
     source:
