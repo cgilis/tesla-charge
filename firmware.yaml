@@ -20,6 +20,12 @@ esp32:
 # Updates: het bordje haalt nieuwe releases van deze repo binnen (knop Update op de pagina).
 # De esphome-OTA krijgt bij elke build een wegwerpsleutel (zoals de originele scheduler):
 # geen sleutel in deze publieke repo, en updates komen toch van GitHub.
+# GitHub stuurt de manifest via omleidingen naar een lang, ondertekend downloadadres; met de
+# standaardbuffer van 512 bytes faalt dat met "HTTP_CLIENT: Out of buffer".
+http_request:
+  buffer_size_rx: 4096
+  buffer_size_tx: 2048
+
 update:
   - platform: http_request
     id: firmware

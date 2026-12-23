@@ -34,6 +34,8 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   ESP-IDF 6 (standaard sinds ESPHome 2026.12).
 - Charge limit en Ready by zijn op de pagina vergrendeld zolang er een schema is: zo
   bedoeld door de scheduler (Delete schedule -> kiezen -> Create schedule).
+- `http_request` buffers groter (rx 4096, tx 2048): anders faalt de updatecheck op de lange
+  omleiding van GitHub met "HTTP_CLIENT: Out of buffer". Was het geval tot en met p1.3.
 - Geen OTA-sleutel in deze publieke repo: de workflow geeft een wegwerpsleutel mee.
 
 ## Release
