@@ -40,4 +40,7 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 
 Publieke repo. Elke push naar main bouwt de firmware en publiceert ze als release van deze
 repo (versie `<scheduler>-p1.<run_number>`); de bordjes halen de manifest van de laatste
-release. Nieuwe versie van de scheduler: `version` in `firmware.yaml` aanpassen.
+release. Nieuwe versie van de scheduler: `version` (met v) en `scheduler_versie` (zonder v) in
+`firmware.yaml` samen aanpassen. De projectversie op het bordje moet exact gelijk zijn aan
+de versie in manifest.json, anders blijft het bordje altijd "Update available" tonen.
+Logboek: `web_server.log: true`, dus via `http://tesla.local/events` te lezen.

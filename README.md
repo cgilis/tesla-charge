@@ -30,7 +30,7 @@ Vereist: ESP32-S3 N16R8, HomeWizard P1-meter met **lokale API aan** in de app.
 Elke push naar `main` bouwt de firmware en publiceert ze als release; de bordjes tonen
 dan *Update available*. Met de hand kan
 ook: Actions -> **Release** -> Run workflow. Nieuwe versie van de originele scheduler:
-pas `version` aan in `firmware.yaml`.
+pas `version` en `scheduler_versie` samen aan in `firmware.yaml`.
 
 ## Licentie
 

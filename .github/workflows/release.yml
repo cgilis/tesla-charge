@@ -47,7 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          upstream=$(sed -n 's/^  version: v\([0-9.]*\).*/\1/p' firmware.yaml)
+          upstream=$(sed -n 's/^  scheduler_versie: "\([0-9.]*\)".*/\1/p' firmware.yaml)
+          [ -n "$upstream" ] || { echo "::error::scheduler_versie niet gevonden in firmware.yaml"; exit 1; }
           version="$upstream-p1.$P1_VERSIE"
           release="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
           md5=$(md5sum tesla-scheduler-p1.ota.bin | cut -d' ' -f1)

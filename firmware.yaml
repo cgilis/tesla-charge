@@ -34,7 +34,8 @@ ota:
       key: ${ota_key}
 
 substitutions:
-  version: v7.0.1            # versie van de originele scheduler
+  version: v7.0.1            # versie van de originele scheduler (git-tag, met v)
+  scheduler_versie: "7.0.1"  # dezelfde versie zonder v; samen aanpassen
   ota_key: ""                # de workflow geeft een wegwerpsleutel mee
   p1_versie: "1"             # versie van deze aanvulling; de workflow zet ze bij een release
   vangnet_a: "6"            # laadstroom als de HomeWizard 30 s niet antwoordt
@@ -42,7 +43,7 @@ substitutions:
 esphome:
   project:
     name: cgilis.tesla-scheduler-p1
-    version: ${version}-p1.${p1_versie}
+    version: ${scheduler_versie}-p1.${p1_versie}   # moet gelijk zijn aan de versie in manifest.json
   includes:
     - <mdns.h>
     - <esp_http_client.h>
@@ -291,4 +292,5 @@ script:
 # Kaart "P1 meter" op de pagina (boven Settings), zonder koffieknop. De workflow zet hier
 # web/p1-card.js in, als base64: ESPHome zet js_url onbewerkt in een HTML-attribuut.
 web_server:
+  log: true   # logboek via /events, om vanop afstand te kunnen zien wat er misloopt
   js_url: "data:text/javascript;base64,__P1_CARD_JS__"
