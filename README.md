@@ -18,8 +18,7 @@ Vereist: ESP32-S3 N16R8, HomeWizard P1-meter met **lokale API aan** in de app.
 
 ## Eerste installatie (USB)
 
-1. Download `tesla-scheduler-p1.bin` uit de laatste release van
-   [tesla-charge-releases](https://github.com/cgilis/tesla-charge-releases/releases/latest).
+1. Download `tesla-scheduler-p1.bin` uit de [laatste release](https://github.com/cgilis/tesla-charge/releases/latest).
 2. Steek het bordje met de poort **COM** in een computer en open
    [web.esphome.io](https://web.esphome.io) in Chrome: Connect, Install, kies het bestand.
 3. Geef de wifi in en volg de setup op `http://tesla.local`.
@@ -28,8 +27,8 @@ Vereist: ESP32-S3 N16R8, HomeWizard P1-meter met **lokale API aan** in de app.
 
 ## Een nieuwe versie uitbrengen
 
-Elke push naar `main` bouwt de firmware en publiceert ze in de publieke repo
-`cgilis/tesla-charge-releases`; de bordjes tonen dan *Update available*. Met de hand kan
+Elke push naar `main` bouwt de firmware en publiceert ze als release; de bordjes tonen
+dan *Update available*. Met de hand kan
 ook: Actions -> **Release** -> Run workflow. Nieuwe versie van de originele scheduler:
 pas `version` aan in `firmware.yaml`.
 

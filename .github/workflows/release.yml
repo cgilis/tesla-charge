@@ -1,9 +1,8 @@
 name: Release
 
 # Bij elke push naar main (of met de hand: Actions -> Release -> Run workflow) bouwt dit de
-# firmware en publiceert ze als release in de PUBLIEKE repo RELEASES_REPO. Deze repo mag privé
-# blijven: de bordjes halen hun updates uit RELEASES_REPO en tonen "Update available".
-# Nodig: secret RELEASES_TOKEN, een fine-grained token met "Contents: read and write" op RELEASES_REPO.
+# firmware en publiceert ze als release van deze (publieke) repo. De bordjes halen de manifest
+# van de laatste release en tonen dan "Update available".
 on:
   push:
     branches: [main]
@@ -15,7 +14,6 @@ permissions:
 
 env:
   ESPHOME_VERSION: 2026.12.2
-  RELEASES_REPO: cgilis/tesla-charge-releases
   P1_VERSIE: ${{ github.run_number }}
 
 jobs:
@@ -33,7 +31,7 @@ jobs:
 
       - name: Paginascript en repo-adres invullen
         run: |
-          repo="$GITHUB_SERVER_URL/$RELEASES_REPO"
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           sed -i "s#__REPO_URL__#$repo#g" web/p1-card.js firmware.yaml
           js=$(base64 -w0 web/p1-card.js)
           sed -i "s#__P1_CARD_JS__#$js#" firmware.yaml
@@ -45,19 +43,18 @@ jobs:
           cp .esphome/build/tesla/build/firmware.factory.bin tesla-scheduler-p1.bin
           cp .esphome/build/tesla/build/firmware.ota.bin tesla-scheduler-p1.ota.bin
 
-      - name: Release publiceren in de publieke repo
+      - name: Release publiceren
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [ -n "$GH_TOKEN" ] || { echo "::error::Het secret RELEASES_TOKEN ontbreekt"; exit 1; }
           upstream=$(sed -n 's/^  version: v\([0-9.]*\).*/\1/p' firmware.yaml)
           version="$upstream-p1.$P1_VERSIE"
-          release="$GITHUB_SERVER_URL/$RELEASES_REPO/releases"
+          release="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
           md5=$(md5sum tesla-scheduler-p1.ota.bin | cut -d' ' -f1)
           jq -n --arg version "$version" --arg release "$release" --arg md5 "$md5" \
             '{name: "Tesla Scheduler P1", version: $version, builds: [{chipFamily: "ESP32-S3", ota: {
               path: "\($release)/download/v\($version)/tesla-scheduler-p1.ota.bin", md5: $md5,
               release_url: "\($release)/tag/v\($version)"}}]}' > manifest.json
-          gh release create "v$version" --repo "$RELEASES_REPO" --title "Tesla Scheduler P1 $version" \
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Tesla Scheduler P1 $version" \
             --notes "Gebouwd uit commit ${GITHUB_SHA::7}: $(git log -1 --format=%s)" \
             tesla-scheduler-p1.bin tesla-scheduler-p1.ota.bin manifest.json
