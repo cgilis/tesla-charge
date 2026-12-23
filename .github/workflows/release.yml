@@ -1,0 +1,58 @@
+name: Release
+
+# Start via Actions -> Release -> Run workflow. Bouwt de firmware en publiceert een release;
+# bordjes zien die op hun pagina als "Update available".
+on:
+  workflow_dispatch:
+    inputs:
+      p1_versie:
+        description: Versie van de P1-aanvulling (1, 2, 3 ...)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  ESPHOME_VERSION: 2026.12.2
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: ESPHome
+        run: pip install "esphome==$ESPHOME_VERSION"
+
+      - name: Paginascript en repo-adres invullen
+        run: |
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          sed -i "s#__REPO_URL__#$repo#g" web/p1-card.js firmware.yaml
+          js=$(base64 -w0 web/p1-card.js)
+          sed -i "s#__P1_CARD_JS__#$js#" firmware.yaml
+          ! grep -n "__" firmware.yaml | grep -v "^ *#"
+
+      - name: Firmware bouwen
+        run: |
+          esphome -s ota_key "$(openssl rand -base64 32)" -s p1_versie "${{ inputs.p1_versie }}" compile firmware.yaml
+          cp .esphome/build/tesla/build/firmware.factory.bin tesla-scheduler-p1.bin
+          cp .esphome/build/tesla/build/firmware.ota.bin tesla-scheduler-p1.ota.bin
+
+      - name: Release publiceren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream=$(sed -n 's/^  version: v\([0-9.]*\).*/\1/p' firmware.yaml)
+          version="$upstream-p1.${{ inputs.p1_versie }}"
+          release="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          md5=$(md5sum tesla-scheduler-p1.ota.bin | cut -d' ' -f1)
+          jq -n --arg version "$version" --arg release "$release" --arg md5 "$md5" \
+            '{name: "Tesla Scheduler P1", version: $version, builds: [{chipFamily: "ESP32-S3", ota: {
+              path: "\($release)/download/v\($version)/tesla-scheduler-p1.ota.bin", md5: $md5,
+              release_url: "\($release)/tag/v\($version)"}}]}' > manifest.json
+          gh release create "v$version" --title "Tesla Scheduler P1 $version" --generate-notes \
+            tesla-scheduler-p1.bin tesla-scheduler-p1.ota.bin manifest.json

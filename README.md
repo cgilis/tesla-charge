@@ -1,0 +1,35 @@
+# Tesla Scheduler P1
+
+De [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/esphome-tesla-ble-scheduler)
+met **P1-lastbeheer via een HomeWizard P1-meter**: het bordje houdt de afname van het
+huis, de auto inbegrepen, onder een maximale piek in kW (capaciteitstarief).
+
+## Wat het toevoegt
+
+- **Max piek (kW):** instelbaar op de pagina van het bordje, kaart *P1 meter*.
+- **HomeWizard zoeken:** het bordje vindt de P1-meter zelf op het netwerk (mDNS) en
+  zoekt opnieuw als het IP verandert. Het IP kan ook met de hand.
+- **Vangnet:** antwoordt de HomeWizard 30 s niet tijdens het laden, dan zakt de
+  laadstroom naar 6 A.
+- **Updates vanop afstand:** een nieuwe release verschijnt op de pagina als
+  *Update available*.
+
+Vereist: ESP32-S3 N16R8, HomeWizard P1-meter met **lokale API aan** in de app.
+
+## Eerste installatie (USB)
+
+1. Download `tesla-scheduler-p1.bin` uit de laatste release.
+2. Steek het bordje met de poort **COM** in een computer en open
+   [web.esphome.io](https://web.esphome.io) in Chrome: Connect, Install, kies het bestand.
+3. Geef de wifi in en volg de setup op `http://tesla.local`.
+4. Zet de max piek in de kaart *P1 meter* (op 3 fasen minstens 5 kW: een Tesla laadt
+   niet onder 5 A per fase).
+
+## Een nieuwe versie uitbrengen
+
+Actions -> **Release** -> Run workflow, met het volgende versienummer (2, 3 ...).
+Een nieuwe versie van de originele scheduler: pas `version` aan in `firmware.yaml`.
+
+## Licentie
+
+AGPL-3.0, zoals de originele scheduler.

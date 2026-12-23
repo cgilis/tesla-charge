@@ -1,0 +1,294 @@
+# Tesla BLE Scheduler + P1-lastbeheer via HomeWizard
+# Bouwt op github.com/zygimantas/esphome-tesla-ble-scheduler (AGPL-3.0).
+# Releases van deze repo bouwt GitHub Actions; het bordje haalt ze zelf binnen.
+external_components:
+  - components: [scheduler]
+    source:
+      path: .
+      ref: ${version}
+      type: git
+      url: https://github.com/zygimantas/esphome-tesla-ble-scheduler
+
+packages:
+  device: github://zygimantas/esphome-tesla-ble-scheduler/device.yaml@${version}
+
+# De scheduler gebruikt tesla-ble v5.2.0, die niet compileert met ESP-IDF 6 (standaard sinds ESPHome 2026.12).
+esp32:
+  framework:
+    version: 5.5.6
+
+# Updates: het bordje haalt nieuwe releases van deze repo binnen (knop Update op de pagina).
+# De esphome-OTA krijgt bij elke build een wegwerpsleutel (zoals de originele scheduler):
+# geen sleutel in deze publieke repo, en updates komen toch van GitHub.
+update:
+  - platform: http_request
+    id: firmware
+    name: Firmware
+    source: __REPO_URL__/releases/latest/download/manifest.json
+    update_interval: 6h
+
+ota:
+  - platform: http_request
+  - platform: esphome
+    encryption:
+      key: ${ota_key}
+
+substitutions:
+  version: v7.0.1            # versie van de originele scheduler
+  ota_key: ""                # de workflow geeft een wegwerpsleutel mee
+  p1_versie: "1"             # versie van deze aanvulling; de workflow zet ze bij een release
+  vangnet_a: "6"            # laadstroom als de HomeWizard 30 s niet antwoordt
+
+esphome:
+  project:
+    name: cgilis.tesla-scheduler-p1
+    version: ${version}-p1.${p1_versie}
+  includes:
+    - <mdns.h>
+    - <esp_http_client.h>
+
+text:
+  - platform: template
+    id: p1_ip_text
+    name: "HomeWizard IP"
+    icon: mdi:ip-network
+    mode: text
+    max_length: 15
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+
+button:
+  - platform: template
+    name: Check for update
+    entity_category: diagnostic
+    on_press:
+      - component.update: firmware
+  - platform: template
+    name: "Zoek HomeWizard"
+    icon: mdi:magnify
+    on_press:
+      - lambda: id(p1_zoek_nodig) = true;
+
+number:
+  - platform: template
+    id: p1_max_piek_instelling
+    name: "Max piek"
+    unit_of_measurement: kW
+    icon: mdi:chart-bell-curve-cumulative
+    min_value: 2.5
+    max_value: 25
+    step: 0.1
+    initial_value: 5
+    restore_value: true
+    optimistic: true
+    mode: box
+
+sensor:
+  - platform: template
+    id: p1_huis_vermogen_sensor
+    name: "Huis afname"
+    unit_of_measurement: kW
+    accuracy_decimals: 2
+    lambda: return id(p1_afname_w) / 1000.0f;
+    update_interval: 10s
+
+globals:
+  - id: p1_zoek_nodig
+    type: bool
+    initial_value: "true"
+  - id: p1_zoek_status   # 0 = niets, 1 = bezig, 2 = klaar
+    type: int
+    initial_value: "0"
+  - id: p1_gevonden_ip
+    type: std::string
+    initial_value: '""'
+  - id: p1_laatste_zoek
+    type: uint32_t
+    initial_value: "0"
+  - id: p1_afname_w
+    type: float
+    initial_value: "NAN"
+  - id: p1_laatste_verhoging
+    type: uint32_t
+    initial_value: "0"
+  - id: p1_doel_a
+    type: int
+    initial_value: "0"
+  - id: p1_laatste_meting
+    type: uint32_t
+    initial_value: "0"
+  - id: p1_laden_sinds
+    type: uint32_t
+    initial_value: "0"
+
+interval:
+  # HomeWizard zoeken via mDNS (_hwenergy._tcp, product HWE-P1), in een eigen taak zodat
+  # Bluetooth niet stilvalt. Bij opstart zonder IP, op de knop, en als de meter niet antwoordt.
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (id(p1_zoek_status) == 2) {
+            std::string ip = id(p1_gevonden_ip);
+            id(p1_zoek_status) = 0;
+            if (ip.empty()) {
+              ESP_LOGW("p1", "Geen HomeWizard P1-meter gevonden op het netwerk");
+            } else if (ip != id(p1_ip_text).state) {
+              ESP_LOGI("p1", "HomeWizard gevonden op %s", ip.c_str());
+              id(p1_ip_text).make_call().set_value(ip).perform();
+            }
+            return;
+          }
+          if (id(p1_zoek_status) != 0 || !id(p1_zoek_nodig) || !network::is_connected()) return;
+          uint32_t t = millis();
+          if (id(p1_laatste_zoek) != 0 && t - id(p1_laatste_zoek) < 60000) return;  // hoogstens 1x per minuut
+          if (id(p1_ip_text).state.empty() == false && t < 20000) return;
+          id(p1_zoek_nodig) = false;
+          id(p1_laatste_zoek) = t;
+          id(p1_zoek_status) = 1;
+          xTaskCreate([](void *) {
+            std::string gevonden;
+            mdns_result_t *res = nullptr;
+            if (mdns_query_ptr("_hwenergy", "_tcp", 3000, 10, &res) == ESP_OK) {
+              for (mdns_result_t *r = res; r != nullptr && gevonden.empty(); r = r->next) {
+                bool p1 = false;
+                for (size_t i = 0; i < r->txt_count; i++)
+                  if (r->txt[i].key && r->txt[i].value && strcmp(r->txt[i].key, "product_type") == 0 &&
+                      strncmp(r->txt[i].value, "HWE-P1", 6) == 0) p1 = true;
+                if (!p1) continue;
+                for (mdns_ip_addr_t *a = r->addr; a != nullptr; a = a->next)
+                  if (a->addr.type == ESP_IPADDR_TYPE_V4) {
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), IPSTR, IP2STR(&a->addr.u_addr.ip4));
+                    gevonden = buf;
+                    break;
+                  }
+              }
+              mdns_query_results_free(res);
+            }
+            id(p1_gevonden_ip) = gevonden;
+            id(p1_zoek_status) = 2;
+            vTaskDelete(nullptr);
+          }, "p1_mdns", 4096, nullptr, 1, nullptr);
+  # Meting: een eigen taak leest tijdens het laden om de 5 s de HomeWizard uit (time-out 3 s),
+  # los van de scheduler en zonder de hoofdlus te blokkeren. Hier komt het resultaat binnen.
+  - interval: 1s
+    then:
+      - lambda: |-
+          static volatile bool laden = false;
+          static char ip_buf[16] = {0};
+          static volatile bool nieuw = false;
+          static volatile float watt = NAN;
+          static bool taak = false;
+          laden = id(tesla_ble_vehicle_id).get_state_manager()->is_charging();
+          strncpy(ip_buf, id(p1_ip_text).state.c_str(), sizeof(ip_buf) - 1);
+          if (!taak) {
+            taak = true;
+            struct Ctx { volatile bool *laden; char *ip; volatile bool *nieuw; volatile float *watt; };
+            static Ctx ctx{&laden, ip_buf, &nieuw, &watt};
+            xTaskCreate([](void *arg) {
+              Ctx *c = (Ctx *) arg;
+              char url[48], body[1024];
+              for (;;) {
+                vTaskDelay(pdMS_TO_TICKS(5000));
+                if (!*c->laden || c->ip[0] == 0) continue;
+                snprintf(url, sizeof(url), "http://%s/api/v1/data", c->ip);
+                esp_http_client_config_t cfg = {};
+                cfg.url = url;
+                cfg.timeout_ms = 3000;
+                esp_http_client_handle_t h = esp_http_client_init(&cfg);
+                if (h == nullptr) continue;
+                int n = -1;
+                if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 &&
+                    esp_http_client_get_status_code(h) == 200)
+                  n = esp_http_client_read(h, body, sizeof(body) - 1);
+                esp_http_client_cleanup(h);
+                if (n <= 0) continue;
+                body[n] = 0;
+                const char *k = strstr(body, "\"active_power_w\":");
+                if (k == nullptr) continue;
+                *c->watt = strtof(k + 17, nullptr);
+                *c->nieuw = true;
+              }
+            }, "p1_meter", 6144, &ctx, 1, nullptr);
+          }
+          if (nieuw) {
+            nieuw = false;
+            id(p1_afname_w) = std::max(0.0f, (float) watt);  // injectie telt als 0
+            id(p1_laatste_meting) = millis();
+            id(p1_regel_laadstroom).execute();
+          }
+
+  # Vangnet: geen geldige meting in 30 s tijdens het laden -> terug naar vangnet_a.
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
+          uint32_t t = millis();
+          if (!sm->is_charging()) { id(p1_laden_sinds) = 0; return; }
+          if (id(p1_laden_sinds) == 0) id(p1_laden_sinds) = t;
+          uint32_t ref = std::max(id(p1_laatste_meting), id(p1_laden_sinds));
+          if (t - ref < 30000) return;
+          id(p1_afname_w) = NAN;  // oude meting niet meer gebruiken
+          id(p1_zoek_nodig) = true;  // misschien een nieuw IP: opnieuw zoeken
+          if (std::lround(sm->get_charging_amps()) > ${vangnet_a}) {
+            ESP_LOGW("p1", "Geen meting van de HomeWizard sinds %u s, laadstroom naar %d A", (t - ref) / 1000, ${vangnet_a});
+            id(p1_doel_a) = ${vangnet_a};
+          }
+      - if:
+          condition:
+            lambda: return id(p1_doel_a) > 0;
+          then:
+            - tesla_ble_vehicle.set_charging_amps:
+                id: tesla_ble_vehicle_id
+                amps: !lambda return id(p1_doel_a);
+            - lambda: id(p1_doel_a) = 0;
+
+script:
+  - id: p1_regel_laadstroom
+    mode: single
+    then:
+      - lambda: |-
+          auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
+          float afname = id(p1_afname_w);
+          if (std::isnan(afname)) return;
+          // Huidige laadstroom van de auto; die zit zelf al in de P1-meting.
+          float auto_a = sm->get_charging_amps();
+          auto *cc = sm->get_sensor("charger_current");
+          if (cc != nullptr && cc->has_state() && !std::isnan(cc->state)) auto_a = cc->state;
+
+          // Ruimte onder de max piek, omgerekend naar ampère per fase waarop de auto laadt.
+          int fasen = 1;
+          auto *ph = sm->get_sensor("charger_phases");
+          if (ph != nullptr && ph->has_state() && ph->state >= 1 && ph->state <= 3) fasen = (int) ph->state;
+          float ruimte = (id(p1_max_piek_instelling).state * 1000.0f - afname) / (230.0f * fasen);
+
+          int doel = (int) std::floor(auto_a + ruimte);
+          int nu = (int) std::lround(sm->get_charging_amps());
+          doel = std::max(5, std::min(doel, 32));   // Tesla laadt niet onder 5 A
+          uint32_t t = millis();
+          if (doel < nu) {
+            // Omlaag: meteen.
+          } else if (doel > nu) {
+            // Omhoog: hoogstens om de 30 s, en per keer max 2 A.
+            if (t - id(p1_laatste_verhoging) < 30000) return;
+            doel = std::min(doel, nu + 2);
+            id(p1_laatste_verhoging) = t;
+          } else {
+            return;
+          }
+          ESP_LOGI("p1", "Afname %.2f kW, laadstroom %d -> %d A", afname / 1000.0f, nu, doel);
+          id(p1_doel_a) = doel;
+      - if:
+          condition:
+            lambda: return id(p1_doel_a) > 0;
+          then:
+            - tesla_ble_vehicle.set_charging_amps:
+                id: tesla_ble_vehicle_id
+                amps: !lambda return id(p1_doel_a);
+            - lambda: id(p1_doel_a) = 0;
+
+# Kaart "P1 meter" op de pagina (boven Settings), zonder koffieknop. De workflow zet hier
+# web/p1-card.js in, als base64: ESPHome zet js_url onbewerkt in een HTML-attribuut.
+web_server:
+  js_url: "data:text/javascript;base64,__P1_CARD_JS__"
