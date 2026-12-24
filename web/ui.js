@@ -231,6 +231,12 @@
       else settings.scrollIntoView({ behavior: "smooth" });
     });
     bar.appendChild(knop);
+    // Tijdens de setup toont de scheduler geen Instellingen: dan ook geen knop die niets doet.
+    const toonKnop = () => {
+      knop.hidden = settings.hidden || getComputedStyle(settings).display === "none";
+    };
+    new MutationObserver(toonKnop).observe(settings, { attributes: true, attributeFilter: ["hidden", "class", "style"] });
+    toonKnop();
 
     // Titel boven de kaarten
     const main = document.querySelector("main");
