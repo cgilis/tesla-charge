@@ -26,6 +26,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Test van de Solis-code
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pthread test/solis_test.cpp -o /tmp/solis_test && /tmp/solis_test
+
       - name: ESPHome
         run: pip install "esphome==$ESPHOME_VERSION"
 

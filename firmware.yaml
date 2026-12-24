@@ -53,6 +53,8 @@ esphome:
   includes:
     - <mdns.h>
     - <esp_http_client.h>
+    - <nvs.h>
+    - solis.h
 
 text:
   - platform: template
@@ -251,6 +253,85 @@ interval:
             id(p1_regel_laadstroom).execute();
           }
 
+  # Thuisbatterij vasthouden tijdens het laden: een eigen taak praat met de datalogger van de Solis (solis.h).
+  # Hier komt alleen de vraag (schakelaar aan, auto laadt) erin en de status eruit.
+  - interval: 5s
+    then:
+      - lambda: |-
+          struct Flash : solis::Opslag {
+            nvs_handle_t h{0};
+            int oud{-1};
+            uint32_t adres{0};
+            bool open() {
+              if (nvs_open("p1_solis", NVS_READWRITE, &h) != ESP_OK) return false;
+              int32_t o;
+              if (nvs_get_i32(h, "oud", &o) == ESP_OK) oud = o;
+              nvs_get_u32(h, "ip", &adres);
+              return true;
+            }
+            int oude_waarde() override { return oud; }
+            bool bewaar_oude_waarde(int w) override {
+              if (nvs_set_i32(h, "oud", w) != ESP_OK || nvs_commit(h) != ESP_OK) return false;
+              oud = w;
+              return true;
+            }
+            uint32_t ip() override { return adres; }
+            void bewaar_ip(uint32_t i) override {
+              adres = i;
+              if (nvs_set_u32(h, "ip", i) == ESP_OK) nvs_commit(h);
+            }
+          };
+          static Flash flash;
+          static solis::Batterij batterij(flash, [](uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); });
+          static std::atomic<bool> aan{false}, vast{false};
+          static std::atomic<uint32_t> eigen_ip{0};
+          static bool gestart = false;
+          static uint32_t laadt_sinds = 0, laatst_geladen = 0;
+
+          const uint32_t t = millis();
+          // Zonder Bluetooth-verbinding met de auto blijft de laatste stand staan: na 10 minuten telt die niet meer.
+          static uint32_t laatst_verbonden = 0;
+          if (id(ble_tesla_id).connected()) laatst_verbonden = t;
+          const bool laadt = id(tesla_ble_vehicle_id).get_state_manager()->is_charging() && t - laatst_verbonden < 600000;
+          if (!laadt) laadt_sinds = 0;
+          else if (laadt_sinds == 0) laadt_sinds = t;
+          if (laadt) laatst_geladen = t;
+          // Pas na 30 s laden vasthouden en na 60 s zonder laden loslaten: geen schrijfacties voor korte onderbrekingen.
+          if (laadt && t - laadt_sinds >= 30000) vast = true;
+          else if (!laadt && t - laatst_geladen >= 60000) vast = false;
+          aan = id(p1_batterij_vast).state;
+          eigen_ip = 0;
+          if (network::is_connected())
+            for (auto &a : wifi::global_wifi_component->get_ip_addresses())
+              if (a.is_ip4()) eigen_ip = ((esp_ip4_addr_t) a).addr;
+
+          // Na een herstart weet het bordje pas na een paar minuten of de auto laadt: zo lang niets veranderen.
+          if (!gestart && (t > 180000 || vast)) {
+            gestart = true;
+            if (!flash.open()) {
+              ESP_LOGE("solis", "Flashgeheugen niet beschikbaar: de batterij wordt niet vastgehouden");
+            } else {
+              xTaskCreate([](void *) {
+                for (;;) {
+                  batterij.stap(aan, vast, eigen_ip, millis());
+                  vTaskDelay(pdMS_TO_TICKS(3000));
+                }
+              }, "solis", 6144, nullptr, 1, nullptr);
+            }
+          }
+
+          const uint32_t ip = batterij.ip;
+          char buf[64];
+          snprintf(buf, sizeof(buf), "%d;%u.%u.%u.%u;%d;%d;%.1f", (int) batterij.status.load(),
+                   (unsigned) (ip & 255), (unsigned) (ip >> 8 & 255), (unsigned) (ip >> 16 & 255), (unsigned) (ip >> 24),
+                   batterij.soc.load(), batterij.ontladen_w.load(), batterij.grens / 10.0f);
+          static int vorige = -1;
+          if (vorige != (int) batterij.status.load()) {
+            vorige = (int) batterij.status.load();
+            ESP_LOGI("solis", "Status;ip;SOC;ontladen W;max A: %s", buf);
+          }
+          if (id(p1_solis).state != buf) id(p1_solis).publish_state(buf);
+
   # Vangnet: geen geldige meting in 30 s tijdens het laden -> terug naar vangnet_a.
   - interval: 5s
     then:
@@ -342,8 +423,20 @@ switch:
           auto &c = id(scheduler_id).controller();
           c.prices.drop_before(std::numeric_limits<int64_t>::max());
           c.reschedule();
+  # Thuisbatterij niet laten ontladen terwijl de auto laadt (solis.h). Uit: het bordje raakt de omvormer niet aan.
+  - platform: template
+    id: p1_batterij_vast
+    name: "Batterij vasthouden"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
 
 text_sensor:
+  # Wat het bordje van de Solis weet, voor de pagina: "<status>;<ip>;<SOC %>;<ontladen W>;<max. ontlaadstroom A>".
+  # De statusnummers staan in solis.h (enum Status), de teksten in web/ui.js.
+  - platform: template
+    id: p1_solis
+    name: "Solis"
+    update_interval: never
   # De marktprijs per uur voor de grafiek op de pagina: "<start van dit uur, UTC>;<c/kWh>,<c/kWh>,..."
   - platform: template
     id: p1_uurprijzen

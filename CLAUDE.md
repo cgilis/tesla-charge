@@ -33,12 +33,24 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 - Updates: `update` + `ota: http_request` op de manifest van deze repo; de pagina toont
   dan "Update available". Geen ondertekening (de originele scheduler doet dat wel).
 
-## Gepland, nog niet gebouwd: Solis-batterij
+## Solis-batterij (solis.h, nog niet op de echte omvormer getest)
 
-Omvormer Solis S6-EH3P10K2-H, datalogger S2-WL-ST (op maat ingesteld, niet door de gebruiker).
-Idee: toggle "Batterij vasthouden tijdens laden" via Modbus TCP op de logger (poort 502).
-Eerst registers uitlezen en nagaan of de logger dan nog met SolisCloud verbonden blijft.
-Alleen schrijven bij start en einde van het laden (EEPROM).
+Omvormer Solis S6-EH3P10K2-H, datalogger S2-WL-ST: vast in de firmware, de gebruiker geeft niets in.
+Switch "Batterij vasthouden" (standaard uit) zet tijdens het laden de max. ontlaadstroom
+(holding 43118, 0,1 A) op 0 en daarna de oude waarde terug, via Modbus TCP poort 502.
+
+- Datalogger zelf gezocht: het /24-netwerk op poort 502, en alleen als de batterijregisters
+  (input 33135-33150) en 43118 kloppen. IP en oude waarde staan in NVS (namespace `p1_solis`).
+- Alleen schrijven bij begin en einde van het laden (functie 6), oude waarde eerst in NVS,
+  altijd teruglezen. Hoogstens 2 pogingen per laadbeurt.
+- "Setup opnieuw starten" terwijl de batterij vastgehouden wordt, kan NVS wissen: dan is de oude waarde
+  weg en moet ze in de Solis-app hersteld worden. De pagina meldt dan "stond al op 0 A".
+- Bewust niet via 43110 (werkmodus) + 43024 (reserve-SOC) zoals evcc: SolisCloud overschreef die
+  (evcc #35098). 43118 = 0 hield bij anderen wel (evcc #27675), op verwante modellen.
+- SolisCloud: Solis AI / Smart Strategy / EMS moet volledig uit. Oude stickfirmware verliest de cloud
+  tijdens Modbus; vanaf 100121cf / 100141xx gaan ze samen.
+- Test: `g++ -std=c++17 -pthread test/solis_test.cpp -o /tmp/t && /tmp/t` (loopt ook in de workflow).
+- In solis.h `poll()` uit `<sys/poll.h>` en `::socket()`: ESPHome heeft een eigen namespace `socket`.
 
 ## Valkuilen
 
