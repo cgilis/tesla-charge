@@ -349,6 +349,9 @@ button.danger {
 .p1-demo :is(#p1-danger, #pair-key, #test-topic, #p1-demo-open) {
   display: none;
 }
+.p1-los #restart {
+  display: none;
+}
 
 /* Thuisbatterij */
 .p1-vast {
