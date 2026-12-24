@@ -16,6 +16,10 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 - Max piek (kW), number "Max piek": het bordje houdt `active_power_w` (afname; injectie
   telt als 0) onder die piek door de laadstroom te regelen. Omlaag meteen, omhoog
   max 2 A per 30 s, nooit onder 5 A (Tesla-minimum; op 3 fasen ~3,5 kW).
+- Laadpauze (`piek.h`, test `test/piek_test.cpp`): zit de auto op 5 A en is het gemiddelde van 2 min nog boven de piek,
+  dan stopt het laden via `controller().stop_charging()`; de oude stand (planning of nu laden) staat in
+  `p1_pauze_mode` (flash) en komt terug met `restore_mode()`. Hervatten na minstens 10 min, als huis + thuisbatterij +
+  auto op 5 A onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
 - HomeWizard: eigen FreeRTOS-taak leest `http://<ip>/api/v1/data` (lokale API v1, geen
   knop nodig) om de 5 s tijdens het laden, time-out 3 s. Niet via `http_request`, om de
   scheduler (ntfy, prijzen) niet te storen.
@@ -27,9 +31,10 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   achter upstream `web_ui.js`/`web_ui.css` (tag uit `version:`) tot `web/combined.*`, die via
   `js_include`/`css_include` in de firmware gaan (niet in git). Vertaling via MutationObserver
   op de Engelse teksten van upstream: na een upstream-update de teksten nakijken.
-- Demo (`web/demo.js`, vóór `web_ui.js` geplakt): `/?demo` vervangt `fetch` en `EventSource` door een
-  nagebootst bordje in de browser; het echte bordje krijgt alleen `GET /settings/options`. Knoppen in de setup
-  en bij Instellingen, "Demo afsluiten" onderaan. Nieuwe entiteit op de pagina: ook in `standen()` zetten.
+- Demo: https://cgilis.github.io/tesla-charge/ (branch `gh-pages`), niet op het bordje. `web/demopagina.py` maakt ze uit
+  `web/demo.js` (nagebootst bordje), upstream en `web/ui.*`; de workflow zet ze bij elke release online. De knoppen op het
+  bordje openen ze met `?terug=<adres>`. Alles wat op de pagina bijkomt, moet ook in de demo werken: nieuwe entiteiten in
+  `standen()` zetten, knoppen in `doe()`.
 - Afrekening: switch "Afrekening per uur" (uit = per kwartier). Per uur zet het bordje elk
   volledig uur op het gemiddelde van zijn vier kwartierprijzen en plant opnieuw. Een switch en
   geen `select`: de ESPHome-component `select` botst met POSIX `select()` in de scheduler.
@@ -52,6 +57,10 @@ Switch "Batterij vasthouden" (standaard uit) zet tijdens het laden de max. ontla
   (evcc #35098). 43118 = 0 hield bij anderen wel (evcc #27675), op verwante modellen.
 - SolisCloud: Solis AI / Smart Strategy / EMS moet volledig uit. Oude stickfirmware verliest de cloud
   tijdens Modbus; vanaf 100121cf / 100141xx gaan ze samen.
+- Sluiten en meteen opnieuw verbinden kan poort 502 van de stick enkele minuten blokkeren (gemeld bij firmware
+  1001318c): daarom één verbinding per klus, en bij fouten steeds langer wachten.
+- Bij de vriend: firmware stick 100171b6 (Modbus daar nog niet nagekeken), batterij 191 V, BMS max 20 A ontladen,
+  omvormer op Modbus-adres 1, in SolisCloud een label "SolisCloud Dispatch" (kan onze instelling overschrijven).
 - Test: `g++ -std=c++17 -pthread test/solis_test.cpp -o /tmp/t && /tmp/t` (loopt ook in de workflow).
 - In solis.h `poll()` uit `<sys/poll.h>` en `::socket()`: ESPHome heeft een eigen namespace `socket`.
 

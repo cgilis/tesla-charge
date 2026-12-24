@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 namespace solis {
 
@@ -53,13 +54,15 @@ struct Opslag {
   virtual void bewaar_ip(uint32_t ip) = 0;
 };
 
-// Eén verbinding met de datalogger. Die laat maar weinig verbindingen toe: na elke klus weer sluiten.
+// Eén verbinding met de datalogger. Die laat maar weinig verbindingen toe: na elke klus weer sluiten. Sluiten en meteen
+// opnieuw openen vermijden: bij sommige firmware van de S2-WL-ST loopt poort 502 dan enkele minuten vast.
 class Modbus {
  public:
   Modbus(uint32_t ip, uint16_t poort, int timeout_ms) : timeout_ms_(timeout_ms) {
     fd_ = open_(ip, poort);
     if (fd_ >= 0 && !(wacht_(POLLOUT) && verbonden_(fd_))) sluit_();
   }
+  Modbus(int open_fd, int timeout_ms) : fd_(open_fd), timeout_ms_(timeout_ms) {}  // neemt de verbinding over
   ~Modbus() { sluit_(); }
   Modbus(const Modbus &) = delete;
   Modbus &operator=(const Modbus &) = delete;
@@ -154,6 +157,8 @@ class Batterij {
   std::atomic<int> soc{-1};
   std::atomic<int> ontladen_w{0};
   std::atomic<int> grens{-1};  // laatst gelezen ontlaadstroom, 0,1 A
+  std::atomic<uint32_t> gelezen_op{0};  // wanneer soc en ontladen_w gelezen zijn (nu van stap())
+  std::atomic<bool> volg{false};        // elke minuut uitlezen in plaats van om de 15: tijdens een laadpauze
 
   // Elke paar seconden, vanuit een eigen taak. aan: de schakelaar; vast: de auto laadt; eigen_ip: van het bordje, 0
   // zonder netwerk; nu: ms sinds de start.
@@ -175,9 +180,11 @@ class Batterij {
     if ((int32_t) (nu - volgende_) < 0) return;
 
     if (ip == 0) ip = opslag_.ip();
-    if (ip == 0 || fouten_ >= 3) {
+    std::unique_ptr<Modbus> verbinding;
+    if (ip == 0 || fouten_ >= 6) {
       if (status != Status::TERUGZETTEN_MISLUKT) status = Status::ZOEKT;
-      const uint32_t gevonden = zoek_(eigen_ip);
+      uint32_t gevonden = 0;
+      verbinding = zoek_(eigen_ip, gevonden);
       fouten_ = 0;
       if (gevonden == 0) {
         status = terugzetten ? Status::TERUGZETTEN_MISLUKT : Status::NIET_GEVONDEN;
@@ -188,16 +195,20 @@ class Batterij {
       ip = gevonden;
     }
 
-    Modbus m(ip, poort_, timeout_ms_);
+    if (!verbinding) verbinding = std::make_unique<Modbus>(ip, poort_, timeout_ms_);
+    Modbus &m = *verbinding;
     uint16_t nu_ingesteld;
     if (!lees_batterij_(m) || !m.lees(3, REG_MAX_ONTLADEN, 1, &nu_ingesteld)) {
-      fouten_++;
+      // Steeds langer wachten (20 s, 40 s, ... 5 min): een vastgelopen poort komt na enkele minuten vanzelf terug. Pas
+      // na 6 keer, een kwartier, opnieuw zoeken: dan heeft de datalogger misschien een ander IP.
       if (terugzetten && !(aan && vast)) status = Status::TERUGZETTEN_MISLUKT;
-      volgende_ = nu + 20000;
+      const uint32_t wachten = 20000u << fouten_++;
+      volgende_ = nu + (wachten < 5 * MINUUT ? wachten : 5 * MINUUT);
       return;
     }
     fouten_ = 0;
     grens = nu_ingesteld;
+    gelezen_op = nu;
     if (aan && vast)
       houd_vast_(m, nu_ingesteld, nu);
     else if (terugzetten)
@@ -211,7 +222,7 @@ class Batterij {
 
   void klaar_(uint32_t nu) {
     status = aan_ ? Status::KLAAR : Status::UIT;
-    volgende_ = nu + 15 * MINUUT;
+    volgende_ = nu + (volg ? 1 : 15) * MINUUT;
   }
 
   void houd_vast_(Modbus &m, uint16_t ingesteld, uint32_t nu) {
@@ -285,7 +296,8 @@ class Batterij {
   }
 
   // Elk adres van het eigen netwerk (/24) op poort 502 proberen, 6 tegelijk, en kijken of er een Solis antwoordt.
-  uint32_t zoek_(uint32_t eigen_ip) {
+  // Geeft de verbinding terug waarmee hij gevonden is, zodat er niet meteen een tweede nodig is.
+  std::unique_ptr<Modbus> zoek_(uint32_t eigen_ip, uint32_t &gevonden) {
     const uint32_t eigen = ntohl(eigen_ip), net = eigen & 0xFFFFFF00;
     for (uint32_t van = 1; van < 255; van += 6) {
       pollfd p[6];
@@ -300,20 +312,22 @@ class Batterij {
       }
       pauze_(400);
       if (n > 0) poll(p, n, 0);
-      uint32_t open[6];
-      int aantal = 0;
+      std::unique_ptr<Modbus> open[6];
       for (int i = 0; i < n; i++) {
-        if ((p[i].revents & POLLOUT) && Modbus::verbonden_(p[i].fd)) open[aantal++] = adres[i];
-        close(p[i].fd);
+        if ((p[i].revents & POLLOUT) && Modbus::verbonden_(p[i].fd))
+          open[i] = std::make_unique<Modbus>(p[i].fd, timeout_ms_);
+        else
+          close(p[i].fd);
       }
-      for (int i = 0; i < aantal; i++) {
-        pauze_(200);  // de datalogger de eerste verbinding laten afsluiten
-        Modbus m(open[i], poort_, timeout_ms_);
+      for (int i = 0; i < n; i++) {
         uint16_t w;
-        if (lees_batterij_(m) && m.lees(3, REG_MAX_ONTLADEN, 1, &w)) return open[i];
+        if (open[i] && lees_batterij_(*open[i]) && open[i]->lees(3, REG_MAX_ONTLADEN, 1, &w)) {
+          gevonden = adres[i];
+          return std::move(open[i]);
+        }
       }
     }
-    return 0;
+    return nullptr;
   }
 
   Opslag &opslag_;

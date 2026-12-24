@@ -12,6 +12,8 @@
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
   const REPO = "__REPO_URL__";
+  // De demo staat online (web/demo.js); "Demo afsluiten" brengt je terug naar dit bordje
+  const openDemo = () => location.assign(`https://cgilis.github.io/tesla-charge/?terug=${encodeURIComponent(location.origin)}`);
   const $id = (id) => document.getElementById(id);
   const ent = (domain, name) => `/${domain}/${encodeURIComponent(name)}`;
   const PIEK = ent("number", "Max piek");
@@ -23,6 +25,8 @@
   const VENSTERS = ent("text_sensor", "Charge windows");
   const BATTERIJ = ent("switch", "Batterij vasthouden");
   const SOLIS = ent("text_sensor", "Solis");
+  const LAADPAUZE = ent("text_sensor", "Laadpauze");
+  const PAUZE_STOPPEN = ent("button", "Laadpauze stoppen");
   const get = (url) => fetch(url).then((r) => r.json());
   const post = (url) =>
     fetch(url, { method: "POST", body: "" }).then((r) => {
@@ -152,6 +156,8 @@
     // meldingen onderaan
     "Charging now until you unplug": "Laadt nu tot je de stekker uittrekt",
     "Make or type a topic first": "Maak of typ eerst een onderwerp",
+    "Schedule deleted": "Planning verwijderd",
+    "Charging stopped": "Laden gestopt",
     "Savings reset": "Besparing op nul gezet",
     "Settings saved": "Instellingen opgeslagen",
     "Settings saved: the board restarts": "Instellingen opgeslagen: het bordje herstart",
@@ -311,6 +317,20 @@
       '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
     $id("status-card").after(prijzen);
 
+    // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
+    const pauze = document.createElement("div");
+    pauze.id = "p1-pauze";
+    pauze.setAttribute("role", "status");
+    pauze.innerHTML =
+      '<strong>Gepauzeerd</strong><p class="note">Het huis verbruikt te veel. De auto laadt vanzelf verder zodra er genoeg ruimte is onder de max piek.</p>' +
+      '<button type="button" id="p1-pauze-stop">Niet meer hervatten</button>';
+    $id("status-card").append(pauze);
+    $id("p1-pauze-stop").addEventListener("click", () =>
+      post(`${PAUZE_STOPPEN}/press`)
+        .then(() => document.documentElement.classList.remove("p1-gepauzeerd"))
+        .catch(() => {}),
+    );
+
     // Piekbegrenzing, voor Instellingen
     const piek = document.createElement("section");
     piek.id = "p1-card";
@@ -321,7 +341,7 @@
       '<div class="p1-tiles"><div class="p1-tile"><span>Nu van het net</span><strong id="p1-grid">–</strong> <small>kW</small></div>' +
       '<div class="p1-tile"><span>Max piek</span><strong id="p1-peak-now">–</strong> <small>kW</small></div></div>' +
       '<div class="p1-meter"><div id="p1-fill"></div></div>' +
-      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW.</p>' +
+      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Is dat niet genoeg, dan pauzeert hij. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW: zet de piek daar ruim boven.</p>' +
       '<div id="p1-edit" hidden>' +
       '<label class="row"><span>Max piek (kW)</span><input id="p1-peak" inputmode="decimal" placeholder="5,0"></label>' +
       '<label class="row"><span>HomeWizard IP</span><input id="p1-ip" inputmode="decimal" placeholder="zoeken"></label>' +
@@ -356,6 +376,19 @@
           }
         });
     }
+
+    // Planning: Nu laden naast Planning verwijderen, zodat je niet eerst de planning moet wissen. Het bordje laadt dan
+    // meteen, met dezelfde knop als de scheduler toont wanneer er geen planning is.
+    const verwijderen = $id("delete-schedule");
+    const duo = document.createElement("div");
+    duo.id = "p1-plan-actions";
+    const nuLaden = document.createElement("button");
+    nuLaden.id = "p1-charge-now";
+    nuLaden.type = "button";
+    nuLaden.textContent = "Nu laden";
+    nuLaden.addEventListener("click", () => $id("charge-now").click());
+    verwijderen.before(duo);
+    duo.append(nuLaden, verwijderen);
 
     // Instellingen: thuisbatterij. Omvormer en stick liggen vast in de firmware, hier alleen ter info.
     const batterij = document.createElement("div");
@@ -393,7 +426,7 @@
     demo.id = "p1-demo-open";
     demo.type = "button";
     demo.textContent = "Demo bekijken";
-    demo.addEventListener("click", window.p1Demo.start);
+    demo.addEventListener("click", openDemo);
     $id("pair-key").before(demo);
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
@@ -460,6 +493,8 @@
     laadBatterij().catch(() => {});
     setInterval(() => laadBatterij().catch(() => {}), 10000);
     setInterval(() => laadPiek(false), 10000);
+    laadPauze();
+    setInterval(laadPauze, 5000);
     setInterval(laadPrijzen, 60000);
     return true;
   }
@@ -496,6 +531,11 @@
     p.textContent = TEKST[Number(status)] ?? "";
     p.classList.toggle("fout", [2, 5, 6, 7, 8].includes(Number(status)));
   }
+
+  const laadPauze = () =>
+    get(LAADPAUZE)
+      .then((j) => document.documentElement.classList.toggle("p1-gepauzeerd", String(j.value) === "1"))
+      .catch(() => {});
 
   async function laadPiek(velden) {
     try {
@@ -642,7 +682,7 @@
       demo.id = "p1-demo-setup";
       demo.type = "button";
       demo.textContent = "Eerst een demo bekijken";
-      demo.addEventListener("click", window.p1Demo.start);
+      demo.addEventListener("click", openDemo);
       opnieuw.before(demo);
     }
     opnieuw.hidden = klaar;

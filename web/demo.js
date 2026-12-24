@@ -1,23 +1,28 @@
 // ---------------------------------------------------------------------------------------------------------------------
-// Demo: de pagina tonen met voorbeeldgegevens, zonder eerst de setup te doen. Te openen met de knop in de setup of in
-// Instellingen, of met http://tesla.local/?demo. "Demo afsluiten" gaat terug naar het echte bordje.
+// Demo: de pagina met voorbeeldgegevens, op https://cgilis.github.io/tesla-charge/ en niet op het bordje. Dit vervangt
+// fetch() en EventSource door een bordje dat alleen in deze browser bestaat: geen echt bordje, auto of omvormer.
 //
-// De workflow plakt dit vóór web_ui.js van de scheduler: in de demo vervangt het fetch() en EventSource door een bordje
-// dat alleen in deze browser bestaat. Het echte bordje, de auto en de omvormer krijgen niets; alleen de lijst met landen
-// en netbeheerders (GET /settings/options) wordt gelezen. Een andere telefoon of tab ziet gewoon de echte pagina.
+// web/demopagina.py plakt dit vóór web_ui.js van de scheduler in één losse webpagina; de workflow zet ze online bij elke
+// release. De knoppen op het bordje openen ze met ?terug=<adres van het bordje>, waar "Demo afsluiten" naartoe gaat.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
-  const actief = new URLSearchParams(location.search).has("demo");
-  window.p1Demo = {
-    actief,
-    start: () => location.assign("/?demo"),
-    stop: () => location.assign("/"),
-  };
-  if (!actief) return;
+  const los = window.p1Demopagina; // { opties }
   document.documentElement.classList.add("p1-demo");
+  window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+
+  // Alleen terug naar een bordje op het eigen netwerk, nooit naar een ander adres dat iemand in de link zet
+  function terugAdres() {
+    try {
+      const u = new URL(new URLSearchParams(location.search).get("terug"));
+      const lokaal = /^([a-z0-9-]+\.local|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/;
+      return u.protocol === "http:" && lokaal.test(u.hostname) ? `${u.origin}/` : null;
+    } catch {
+      return null;
+    }
+  }
+  const terug = terugAdres();
 
   const UUR = 3600;
-  const echt = window.fetch.bind(window);
   const nu = () => Math.floor(Date.now() / 1000);
   const twee = (n) => String(n).padStart(2, "0");
   const klok = (s) => `${twee(new Date(s * 1000).getHours())}:${twee(new Date(s * 1000).getMinutes())}`;
@@ -29,7 +34,7 @@
 
   const b = {
     batterij: 46, limiet: 80, klaarOm: "07:00:00", eenmalig: "2000-01-01 00:00:00", stand: "schedule", vensters: [],
-    laadt: false, huis: 0.9, auto: 0, piek: 5, ip: "192.168.1.20", perUur: true, vast: true, start: Date.now(),
+    laadt: false, pauze: false, huis: 0.9, auto: 0, piek: 5, ip: "192.168.1.20", perUur: true, vast: true, start: Date.now(),
     besparing: "EUR;245000,4165,5390,6370;2650000,47700,60950,71550",
     instellingen:
       "market:\n  area: BE\n  margin: 0.01\n  vat: 0.06\ngrid:\n  plan: be/fluvius-imewo\n" +
@@ -59,7 +64,11 @@
     }
   }
 
+  // Zoals het bordje: te weinig ruimte voor de auto op zijn minimum is een laadpauze (hier zonder wachttijd)
+  const AUTO_MIN = 3.45;
+
   function status() {
+    if (b.pauze) return "No schedule";
     if (b.stand === "none") return "No schedule";
     if (b.batterij >= b.limiet) return "Charged";
     if (b.laadt) return b.stand === "now" ? "Charging now" : "Charging";
@@ -74,10 +83,11 @@
     overmorgen.setHours(48, 0, 0, 0);
     const reeks = [];
     for (let s = h0; s < overmorgen / 1000; s += UUR) reeks.push(prijs(s).toFixed(1));
-    const gepland = b.stand === "schedule" ? b.vensters.filter((v) => v[1] > nu()) : [];
+    const gepland = b.stand === "schedule" && !b.pauze ? b.vensters.filter((v) => v[1] > nu()) : [];
     const lijst = {
       "text_sensor/Charging status": status(),
-      "text_sensor/Charging mode": b.stand,
+      "text_sensor/Laadpauze": b.pauze ? "1" : "0",
+      "text_sensor/Charging mode": b.pauze ? "none" : b.stand,
       "text_sensor/Charge windows": gepland.length ? `EUR;${gepland.map(([s, e]) => `${s},${e},${alles(s)}`).join(";")}` : "",
       "text_sensor/Price warning": "",
       "text_sensor/Prices until": String(overmorgen / 1000),
@@ -117,7 +127,7 @@
         b.stand = "schedule";
         plan();
       } else if (naam === "Start charging now") b.stand = "now";
-      else if (naam === "Stop charging") b.stand = "none";
+      else if (naam === "Stop charging" || naam === "Laadpauze stoppen") b.stand = "none";
       else if (naam === "Reset savings") b.besparing = "EUR;0,0,0,0;0,0,0,0";
       else if (/^Restart/.test(naam)) b.start = Date.now();
     } else if (domein === "switch") {
@@ -136,9 +146,11 @@
   function tik(stap = 1) {
     const inVenster = b.vensters.some(([s, e]) => s <= nu() && nu() < e);
     if (b.laadt && stap) b.batterij = Math.min(b.limiet, b.batterij + 0.2);
-    b.laadt = b.batterij < b.limiet && (b.stand === "now" || (b.stand === "schedule" && inVenster));
-    if (stap) b.huis = Math.min(2.6, Math.max(0.4, b.huis + (Math.random() - 0.5) * 0.5));
-    b.auto = Math.min(11, Math.max(3.45, b.piek - 0.1 - b.huis));
+    const wil = b.batterij < b.limiet && (b.stand === "now" || (b.stand === "schedule" && inVenster));
+    if (stap) b.huis = Math.min(1.4, Math.max(0.4, b.huis + (Math.random() - 0.5) * 0.5));
+    b.pauze = wil && b.huis + AUTO_MIN > b.piek;
+    b.laadt = wil && !b.pauze;
+    b.auto = Math.min(11, Math.max(AUTO_MIN, b.piek - 0.1 - b.huis));
     for (const s of stromen) s.meld();
   }
   plan();
@@ -185,10 +197,10 @@
   };
 
   window.fetch = async (wat, init = {}) => {
-    const url = new URL(wat instanceof Request ? wat.url : wat, location.href);
+    const url = new URL(wat instanceof Request ? wat.url : wat, "http://demo");
     const pad = decodeURIComponent(url.pathname);
-    if (url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
-    if (pad === "/settings/options") return echt("/settings/options");
+    if (url.host !== "demo" && url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
+    if (pad === "/settings/options") return Response.json(los.opties);
     if (pad === "/settings") {
       if ((init.method ?? "GET") === "GET") return new Response(b.instellingen);
       b.instellingen = init.body;
@@ -209,8 +221,14 @@
     balk.id = "p1-demo-bar";
     balk.setAttribute("role", "region");
     balk.setAttribute("aria-label", "Demo");
-    balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span><button type=\"button\">Demo afsluiten</button>";
-    balk.querySelector("button").addEventListener("click", window.p1Demo.stop);
+    balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span>";
+    if (terug) {
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.textContent = "Demo afsluiten";
+      stop.addEventListener("click", () => location.assign(terug));
+      balk.append(stop);
+    }
     document.body.append(balk);
   });
 })();

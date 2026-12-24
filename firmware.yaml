@@ -55,6 +55,7 @@ esphome:
     - <esp_http_client.h>
     - <nvs.h>
     - solis.h
+    - piek.h
 
 text:
   - platform: template
@@ -78,6 +79,14 @@ button:
     icon: mdi:magnify
     on_press:
       - lambda: id(p1_zoek_nodig) = true;
+  # Tijdens een laadpauze: toch niet vanzelf verder laden
+  - platform: template
+    name: "Laadpauze stoppen"
+    icon: mdi:stop
+    on_press:
+      - lambda: |-
+          id(p1_pauze_mode) = -1;
+          piek::laadpauze.einde();
 
 number:
   - platform: template
@@ -118,6 +127,21 @@ globals:
   - id: p1_afname_w
     type: float
     initial_value: "NAN"
+  - id: p1_netto_w      # zoals p1_afname_w, maar met injectie als negatief getal
+    type: float
+    initial_value: "NAN"
+  # Laadpauze (piek.h). p1_pauze_mode: wat er na de pauze weer moet gelden, 0 = planning, 1 = nu laden, -1 = geen
+  # pauze. In flash, want de scheduler onthoudt ook over een herstart dat hij gestopt is.
+  - id: p1_pauze_mode
+    type: int
+    restore_value: true
+    initial_value: "-1"
+  - id: p1_auto_min_w   # wat de auto op 5 A vraagt
+    type: float
+    initial_value: "3450"
+  - id: p1_batterij_w   # wat de thuisbatterij levert en tijdens het laden niet meer mag leveren
+    type: float
+    initial_value: "0"
   - id: p1_laatste_verhoging
     type: uint32_t
     initial_value: "0"
@@ -214,7 +238,7 @@ interval:
           static volatile bool nieuw = false;
           static volatile float watt = NAN;
           static bool taak = false;
-          laden = id(tesla_ble_vehicle_id).get_state_manager()->is_charging();
+          laden = id(tesla_ble_vehicle_id).get_state_manager()->is_charging() || piek::laadpauze.bezig();
           strncpy(ip_buf, id(p1_ip_text).state.c_str(), sizeof(ip_buf) - 1);
           if (!taak) {
             taak = true;
@@ -249,9 +273,45 @@ interval:
           if (nieuw) {
             nieuw = false;
             id(p1_afname_w) = std::max(0.0f, (float) watt);  // injectie telt als 0
+            id(p1_netto_w) = watt;
             id(p1_laatste_meting) = millis();
             id(p1_regel_laadstroom).execute();
           }
+
+  # Laadpauze: de auto is gestopt omdat het huis te veel vraagt. Verder laden zodra er weer ruimte is.
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto &c = id(scheduler_id).controller();
+          auto &p = piek::laadpauze;
+          const uint32_t t = millis();
+          if (id(p1_pauze_mode) >= 0 && !p.bezig()) p.begin(t);  // herstart van het bordje tijdens een pauze
+          if (!p.bezig()) return;
+          // De scheduler staat tijdens de pauze op "geen planning". Staat er iets anders, dan is de stekker uitgetrokken
+          // of koos de bewoner zelf (Nu laden, Planning maken, of starten in de Tesla-app): dat gaat voor.
+          if (c.held_mode() != 2) {
+            ESP_LOGI("p1", "Laadpauze voorbij: stekker uit of zelf gestart");
+            id(p1_pauze_mode) = -1;
+            p.einde();
+            return;
+          }
+          if (t - id(p1_laatste_meting) > 30000) id(p1_zoek_nodig) = true;
+          static uint32_t gezien = 0;
+          piek::Actie a = p.wacht(t);
+          if (gezien != id(p1_laatste_meting) && t - id(p1_laatste_meting) < 10000) {
+            gezien = id(p1_laatste_meting);
+            a = p.pauze(t, id(p1_netto_w), id(p1_batterij_w), id(p1_auto_min_w), id(p1_max_piek_instelling).state * 1000.0f);
+          }
+          if (a != piek::Actie::HERVAT) return;
+          ESP_LOGI("p1", "Laadpauze voorbij: weer ruimte onder de max piek");
+          c.restore_mode(id(p1_pauze_mode));
+          c.reschedule();
+          id(p1_pauze_mode) = -1;
+          p.einde();
+          id(scheduler_id).update();
+      - lambda: |-
+          const char *s = piek::laadpauze.bezig() ? "1" : "0";
+          if (id(p1_laadpauze).state != s) id(p1_laadpauze).publish_state(s);
 
   # Thuisbatterij vasthouden tijdens het laden: een eigen taak praat met de datalogger van de Solis (solis.h).
   # Hier komt alleen de vraag (schakelaar aan, auto laadt) erin en de status eruit.
@@ -300,6 +360,9 @@ interval:
           if (laadt && t - laadt_sinds >= 30000) vast = true;
           else if (!laadt && t - laatst_geladen >= 60000) vast = false;
           aan = id(p1_batterij_vast).state;
+          // Tijdens een laadpauze mag de batterij het huis helpen, maar dat vermogen valt weg zodra de auto weer laadt.
+          batterij.volg = piek::laadpauze.bezig();
+          id(p1_batterij_w) = aan && t - batterij.gelezen_op < 300000 ? (float) batterij.ontladen_w : 0.0f;
           eigen_ip = 0;
           if (network::is_connected())
             for (auto &a : wifi::global_wifi_component->get_ip_addresses())
@@ -364,7 +427,7 @@ script:
       - lambda: |-
           auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
           float afname = id(p1_afname_w);
-          if (std::isnan(afname)) return;
+          if (std::isnan(afname) || !sm->is_charging() || piek::laadpauze.bezig()) return;
           // Huidige laadstroom van de auto; die zit zelf al in de P1-meting.
           float auto_a = sm->get_charging_amps();
           auto *cc = sm->get_sensor("charger_current");
@@ -374,12 +437,27 @@ script:
           int fasen = 1;
           auto *ph = sm->get_sensor("charger_phases");
           if (ph != nullptr && ph->has_state() && ph->state >= 1 && ph->state <= 3) fasen = (int) ph->state;
+          if (fasen == 2) fasen = 3;  // zo melden sommige Tesla's driefasig laden
           float ruimte = (id(p1_max_piek_instelling).state * 1000.0f - afname) / (230.0f * fasen);
 
           int doel = (int) std::floor(auto_a + ruimte);
           int nu = (int) std::lround(sm->get_charging_amps());
           doel = std::max(5, std::min(doel, 32));   // Tesla laadt niet onder 5 A
           uint32_t t = millis();
+          // Al op het minimum en toch te lang boven de piek: pauzeren. De scheduler stopt de auto en onthoudt "geen
+          // planning"; wat er nu geldt, komt na de pauze terug.
+          auto &c = id(scheduler_id).controller();
+          id(p1_auto_min_w) = 5 * 230.0f * fasen;
+          if (piek::laadpauze.laadt(t, id(p1_netto_w), nu <= 5 && doel <= 5, id(p1_max_piek_instelling).state * 1000.0f) ==
+                  piek::Actie::PAUZEER &&
+              c.held_mode() != 2) {
+            ESP_LOGI("p1", "Afname %.2f kW met de auto op 5 A: laadpauze", afname / 1000.0f);
+            id(p1_pauze_mode) = c.held_mode();
+            piek::laadpauze.begin(t);
+            c.stop_charging();
+            id(scheduler_id).update();
+            return;
+          }
           if (doel < nu) {
             // Omlaag: meteen.
           } else if (doel > nu) {
@@ -436,6 +514,11 @@ text_sensor:
   - platform: template
     id: p1_solis
     name: "Solis"
+    update_interval: never
+  # "1" tijdens een laadpauze, voor de pagina
+  - platform: template
+    id: p1_laadpauze
+    name: "Laadpauze"
     update_interval: never
   # De marktprijs per uur voor de grafiek op de pagina: "<start van dit uur, UTC>;<c/kWh>,<c/kWh>,..."
   - platform: template

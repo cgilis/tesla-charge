@@ -349,6 +349,23 @@ button.danger {
 .p1-demo :is(#p1-danger, #pair-key, #test-topic, #p1-demo-open) {
   display: none;
 }
+.p1-demo #restart {
+  display: none;
+}
+
+/* Planning: Nu laden en Planning verwijderen naast elkaar */
+#p1-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+#p1-plan-actions button {
+  flex: 1 1 auto;
+  width: auto;
+  margin: 0;
+  white-space: nowrap;
+}
 
 /* Thuisbatterij */
 .p1-vast {
@@ -532,4 +549,21 @@ a.button[href*="buymeacoffee"] { display: none; }
 }
 #p1-restart:hover {
   color: var(--red);
+}
+
+/* Laadpauze: neemt de plaats in van de status */
+#p1-pauze {
+  display: none;
+}
+.p1-gepauzeerd #p1-pauze {
+  display: block;
+}
+.p1-gepauzeerd #status-card > .row {
+  display: none;
+}
+#p1-pauze strong {
+  font-size: 22px;
+}
+#p1-pauze button {
+  margin-top: 12px;
 }

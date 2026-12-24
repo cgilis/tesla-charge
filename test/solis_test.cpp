@@ -9,7 +9,7 @@ static int fouten = 0;
 #define CHECK(x) do { if (!(x)) { fouten++; printf("FOUT regel %d: %s\n", __LINE__, #x); } } while (0)
 
 struct NepOmvormer {
-  std::atomic<int> grens{500}, schrijfacties{0}, richting{1}, vermogen{0}, soc{60};
+  std::atomic<int> grens{500}, schrijfacties{0}, richting{1}, vermogen{0}, soc{60}, verbindingen{0};
   std::atomic<bool> negeert{false}, stil{false}, geen_antwoord_op_schrijven{false};
   int fd, poort;
   NepOmvormer() {
@@ -25,6 +25,7 @@ struct NepOmvormer {
     std::thread([this] {
       for (;;) {
         int c = accept(fd, nullptr, nullptr);
+        verbindingen++;
         uint8_t v[12];
         while (recv(c, v, 12, MSG_WAITALL) == 12) {
           if (stil) break;
@@ -81,7 +82,7 @@ int main() {
     NepOmvormer &n = *new NepOmvormer; NepOpslag o; auto &b = *maak(o, n);
     b.stap(true, false, IK, 0);
     CHECK(b.status == Status::KLAAR && o.adres == inet_addr("127.0.0.77") && b.grens == 500 && b.soc == 60);
-    CHECK(n.schrijfacties == 0);
+    CHECK(n.schrijfacties == 0 && n.verbindingen == 1);  // zoeken en uitlezen in één verbinding
     uint32_t t = 5000;
     b.stap(true, true, IK, t);
     CHECK(b.status == Status::VASTGEHOUDEN && n.grens == 0 && o.oud == 500);
@@ -145,13 +146,21 @@ int main() {
     for (; t < 10 * MIN; t += 5000) b.stap(true, false, IK, t);
     CHECK(b.status == Status::TERUGZETTEN_MISLUKT && o.oud == 500 && n.grens == 0);
     n.stil = false;
-    for (; t < 20 * MIN; t += 5000) b.stap(true, false, IK, t);
+    for (; t < 30 * MIN; t += 5000) b.stap(true, false, IK, t);
     CHECK(b.status == Status::KLAAR && n.grens == 500 && o.oud == -1);
   }
   {  // ander Modbus-toestel op poort 502: niet aanraken
     NepOmvormer &n = *new NepOmvormer; n.soc = 5000; NepOpslag o; auto &b = *maak(o, n);
     b.stap(true, true, IK, 0);
     CHECK(b.status == Status::NIET_GEVONDEN && n.schrijfacties == 0);
+  }
+  {  // laadpauze: elke minuut lezen wat de batterij levert, zonder te schrijven
+    NepOmvormer &n = *new NepOmvormer; NepOpslag o; auto &b = *maak(o, n);
+    b.volg = true;
+    b.stap(true, false, IK, 0);
+    n.vermogen = 1200;
+    for (uint32_t t = 5000; t <= MIN; t += 5000) b.stap(true, false, IK, t);
+    CHECK(b.ontladen_w == 1200 && b.gelezen_op == MIN && n.schrijfacties == 0);
   }
   printf(fouten ? "%d fouten\n" : "alles in orde\n", fouten);
   return fouten != 0;

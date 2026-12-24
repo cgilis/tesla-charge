@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 env:
   ESPHOME_VERSION: 2026.12.2
@@ -29,6 +30,9 @@ jobs:
       - name: Test van de Solis-code
         run: g++ -std=c++17 -Wall -Wextra -Werror -pthread test/solis_test.cpp -o /tmp/solis_test && /tmp/solis_test
 
+      - name: Test van de laadpauze
+        run: g++ -std=c++17 -Wall -Wextra -Werror test/piek_test.cpp -o /tmp/piek_test && /tmp/piek_test
+
       - name: ESPHome
         run: pip install "esphome==$ESPHOME_VERSION"
 
@@ -39,7 +43,7 @@ jobs:
           raw="https://raw.githubusercontent.com/zygimantas/esphome-tesla-ble-scheduler/$upstream_ref/web"
           sed -i "s#__REPO_URL__#$repo#g" web/ui.js firmware.yaml
           { curl -fsSL "$raw/web_ui.css"; echo; cat web/ui.css; } > web/combined.css
-          { cat web/demo.js; echo; curl -fsSL "$raw/web_ui.js"; echo; cat web/ui.js; } > web/combined.js
+          { curl -fsSL "$raw/web_ui.js"; echo; cat web/ui.js; } > web/combined.js
           ! grep -n "__REPO_URL__" firmware.yaml web/combined.js
 
       - name: Firmware bouwen
@@ -64,3 +68,27 @@ jobs:
           gh release create "v$version" --target "$GITHUB_SHA" --title "Tesla Scheduler P1 $version" \
             --notes "Gebouwd uit commit ${GITHUB_SHA::7}: $(git log -1 --format=%s)" \
             tesla-scheduler-p1.bin tesla-scheduler-p1.ota.bin manifest.json
+
+  # De openbare demo, https://cgilis.github.io/tesla-charge/ (branch gh-pages), gelijk houden met de release
+  demo:
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Demo maken en online zetten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 web/demopagina.py /tmp/index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth 1 origin gh-pages
+          git switch -f -C gh-pages FETCH_HEAD
+          cp /tmp/index.html index.html
+          git add index.html
+          git diff --cached --quiet && exit 0
+          git commit -m "Demo uit commit ${GITHUB_SHA::7}"
+          git push origin gh-pages
+          # Een push met het token van de workflow start zelf geen Pages-bouw
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
