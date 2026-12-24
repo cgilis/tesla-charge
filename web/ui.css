@@ -313,6 +313,43 @@ button.danger {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
+/* Thuisbatterij */
+.p1-vast {
+  color: var(--muted);
+  text-align: right;
+}
+#p1-battery-switch {
+  flex: none;
+  width: 50px;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--field);
+  text-align: left;
+  transition: background 0.15s;
+}
+#p1-battery-switch i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s;
+}
+#p1-battery-switch[aria-checked="true"] {
+  background: var(--green);
+}
+#p1-battery-switch[aria-checked="true"] i {
+  transform: translateX(20px);
+}
+#p1-battery-status.fout {
+  color: var(--red);
+}
+
 /* Prijs per uur */
 .p1-legend {
   display: flex;

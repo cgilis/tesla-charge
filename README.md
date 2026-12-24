@@ -11,6 +11,9 @@ huis, de auto inbegrepen, onder een maximale piek in kW (capaciteitstarief).
   zoekt opnieuw als het IP verandert. Het IP kan ook met de hand.
 - **Vangnet:** antwoordt de HomeWizard 30 s niet tijdens het laden, dan zakt de
   laadstroom naar 6 A.
+- **Thuisbatterij vasthouden:** optioneel ontlaadt de thuisbatterij niet terwijl de auto laadt
+  (Solis S6-EH3P10K2-H met datalogger S2-WL-ST, Modbus TCP). Zet Solis AI / Smart Strategy
+  uit in de Solis-app.
 - **Updates vanop afstand:** een nieuwe release verschijnt op de pagina als
   *Update available*.
 

@@ -6,6 +6,7 @@
 // - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
 // - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
 // - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
+// - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
 // - Instellingen: Afrekening per kwartier of per uur, Opslaan naast Annuleren, Setup opnieuw starten apart.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
@@ -19,6 +20,8 @@
   const PER_UUR = ent("switch", "Afrekening per uur");
   const UURPRIJZEN = ent("text_sensor", "Uurprijzen");
   const VENSTERS = ent("text_sensor", "Charge windows");
+  const BATTERIJ = ent("switch", "Batterij vasthouden");
+  const SOLIS = ent("text_sensor", "Solis");
   const get = (url) => fetch(url).then((r) => r.json());
   const post = (url) =>
     fetch(url, { method: "POST", body: "" }).then((r) => {
@@ -233,7 +236,7 @@
     if (uit === undefined) uit = geld(dagen(kern));
     return uit === kern ? tekst : tekst.replace(kern, uit);
   }
-  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg";
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery";
   function vertaalKnoop(n) {
     if (n.nodeType === Node.TEXT_NODE) {
       const p = n.parentElement;
@@ -352,6 +355,27 @@
         });
     }
 
+    // Instellingen: thuisbatterij. Omvormer en stick liggen vast in de firmware, hier alleen ter info.
+    const batterij = document.createElement("div");
+    batterij.id = "p1-battery";
+    batterij.innerHTML =
+      '<div class="p1-group">Thuisbatterij</div>' +
+      '<div class="row"><span>Omvormer</span><span class="p1-vast">Solis S6-EH3P10K2-H<br>stick S2-WL-ST</span></div>' +
+      '<div class="row"><span id="p1-battery-label">Batterij vasthouden tijdens laden</span>' +
+      '<button type="button" id="p1-battery-switch" role="switch" aria-checked="false" aria-labelledby="p1-battery-label"><i></i></button></div>' +
+      '<p class="note">De auto laadt dan van het net en de zon, niet uit de thuisbatterij. Wordt meteen bewaard.</p>' +
+      '<p class="note" id="p1-battery-status" role="status"></p>';
+    $id("save-settings").before(batterij);
+    $id("p1-battery-switch").addEventListener("click", async (e) => {
+      const aan = e.currentTarget.getAttribute("aria-checked") !== "true";
+      try {
+        await post(`${BATTERIJ}/${aan ? "turn_on" : "turn_off"}`);
+        await laadBatterij();
+      } catch {
+        $id("p1-battery-status").textContent = "Kon dit niet bewaren. Probeer opnieuw.";
+      }
+    });
+
     // Instellingen: Opslaan naast Annuleren, Setup opnieuw starten apart
     const opslaan = $id("save-settings");
     const annuleren = $id("cancel-settings");
@@ -425,6 +449,8 @@
     laadPiek(true);
     laadPrijzen();
     laadAfrekening();
+    laadBatterij().catch(() => {});
+    setInterval(() => laadBatterij().catch(() => {}), 10000);
     setInterval(() => laadPiek(false), 10000);
     setInterval(laadPrijzen, 60000);
     return true;
@@ -439,6 +465,29 @@
   }
   const laadAfrekening = () =>
     get(PER_UUR).then((j) => toonAfrekening(j.value === true || j.state === "ON" ? "Per uur" : "Per kwartier")).catch(() => {});
+
+  // De status van de Solis, in de volgorde van enum Status in solis.h
+  async function laadBatterij() {
+    const [s, t] = await Promise.all([get(BATTERIJ), get(SOLIS)]);
+    const aan = s.value === true || s.state === "ON";
+    const [status, ip, soc, watt, ampere] = String(t.value || "0").split(";");
+    const stand = `batterij ${soc}%, mag ${komma(Number(ampere), 1)} A ontladen`;
+    const TEKST = [
+      aan ? "Nog niet nagekeken. Na een herstart duurt dat enkele minuten." : "",
+      "De omvormer zoeken op het netwerk …",
+      "Omvormer niet gevonden. Staat Modbus TCP aan op de stick, en hangt die op hetzelfde netwerk?",
+      `Omvormer gevonden op ${ip}: ${stand}.`,
+      `De batterij wordt nu vastgehouden (${soc}%).`,
+      `Opgelet: de ontlaadstroom staat op 0, maar de batterij levert nog ${watt} W. Staat Solis AI of Smart Strategy uit in de Solis-app?`,
+      "De ontlaadstroom stond al op 0 A in de omvormer. Het bordje laat dat zo: zet ze zelf juist in de Solis-app.",
+      "De omvormer nam het niet aan: de batterij wordt niet vastgehouden. Zet Solis AI of Smart Strategy uit in de Solis-app.",
+      "Opgelet: de ontlaadstroom is nog niet teruggezet. Het bordje blijft proberen.",
+    ];
+    $id("p1-battery-switch").setAttribute("aria-checked", String(aan));
+    const p = $id("p1-battery-status");
+    p.textContent = TEKST[Number(status)] ?? "";
+    p.classList.toggle("fout", [2, 5, 6, 7, 8].includes(Number(status)));
+  }
 
   async function laadPiek(velden) {
     try {
