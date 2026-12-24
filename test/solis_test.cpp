@@ -154,6 +154,14 @@ int main() {
     b.stap(true, true, IK, 0);
     CHECK(b.status == Status::NIET_GEVONDEN && n.schrijfacties == 0);
   }
+  {  // laadpauze: elke minuut lezen wat de batterij levert, zonder te schrijven
+    NepOmvormer &n = *new NepOmvormer; NepOpslag o; auto &b = *maak(o, n);
+    b.volg = true;
+    b.stap(true, false, IK, 0);
+    n.vermogen = 1200;
+    for (uint32_t t = 5000; t <= MIN; t += 5000) b.stap(true, false, IK, t);
+    CHECK(b.ontladen_w == 1200 && b.gelezen_op == MIN && n.schrijfacties == 0);
+  }
   printf(fouten ? "%d fouten\n" : "alles in orde\n", fouten);
   return fouten != 0;
 }

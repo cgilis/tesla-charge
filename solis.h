@@ -157,6 +157,8 @@ class Batterij {
   std::atomic<int> soc{-1};
   std::atomic<int> ontladen_w{0};
   std::atomic<int> grens{-1};  // laatst gelezen ontlaadstroom, 0,1 A
+  std::atomic<uint32_t> gelezen_op{0};  // wanneer soc en ontladen_w gelezen zijn (nu van stap())
+  std::atomic<bool> volg{false};        // elke minuut uitlezen in plaats van om de 15: tijdens een laadpauze
 
   // Elke paar seconden, vanuit een eigen taak. aan: de schakelaar; vast: de auto laadt; eigen_ip: van het bordje, 0
   // zonder netwerk; nu: ms sinds de start.
@@ -206,6 +208,7 @@ class Batterij {
     }
     fouten_ = 0;
     grens = nu_ingesteld;
+    gelezen_op = nu;
     if (aan && vast)
       houd_vast_(m, nu_ingesteld, nu);
     else if (terugzetten)
@@ -219,7 +222,7 @@ class Batterij {
 
   void klaar_(uint32_t nu) {
     status = aan_ ? Status::KLAAR : Status::UIT;
-    volgende_ = nu + 15 * MINUUT;
+    volgende_ = nu + (volg ? 1 : 15) * MINUUT;
   }
 
   void houd_vast_(Modbus &m, uint16_t ingesteld, uint32_t nu) {

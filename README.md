@@ -28,7 +28,7 @@ Vereist: ESP32-S3 N16R8, HomeWizard P1-meter met **lokale API aan** in de app.
    [web.esphome.io](https://web.esphome.io) in Chrome: Connect, Install, kies het bestand.
 3. Geef de wifi in en volg de setup op `http://tesla.local`.
 4. Zet de max piek in de kaart *P1 meter* (op 3 fasen minstens 5 kW: een Tesla laadt
-   niet onder 5 A per fase).
+   niet onder 5 A per fase). Vraagt het huis te veel, dan pauzeert het laden tot er weer ruimte is.
 
 ## Een nieuwe versie uitbrengen
 

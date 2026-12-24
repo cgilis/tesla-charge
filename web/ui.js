@@ -23,6 +23,8 @@
   const VENSTERS = ent("text_sensor", "Charge windows");
   const BATTERIJ = ent("switch", "Batterij vasthouden");
   const SOLIS = ent("text_sensor", "Solis");
+  const LAADPAUZE = ent("text_sensor", "Laadpauze");
+  const PAUZE_STOPPEN = ent("button", "Laadpauze stoppen");
   const get = (url) => fetch(url).then((r) => r.json());
   const post = (url) =>
     fetch(url, { method: "POST", body: "" }).then((r) => {
@@ -313,6 +315,20 @@
       '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
     $id("status-card").after(prijzen);
 
+    // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
+    const pauze = document.createElement("div");
+    pauze.id = "p1-pauze";
+    pauze.setAttribute("role", "status");
+    pauze.innerHTML =
+      '<strong>Gepauzeerd</strong><p class="note">Het huis verbruikt te veel. De auto laadt vanzelf verder zodra er genoeg ruimte is onder de max piek.</p>' +
+      '<button type="button" id="p1-pauze-stop">Niet meer hervatten</button>';
+    $id("status-card").append(pauze);
+    $id("p1-pauze-stop").addEventListener("click", () =>
+      post(`${PAUZE_STOPPEN}/press`)
+        .then(() => document.documentElement.classList.remove("p1-gepauzeerd"))
+        .catch(() => {}),
+    );
+
     // Piekbegrenzing, voor Instellingen
     const piek = document.createElement("section");
     piek.id = "p1-card";
@@ -323,7 +339,7 @@
       '<div class="p1-tiles"><div class="p1-tile"><span>Nu van het net</span><strong id="p1-grid">–</strong> <small>kW</small></div>' +
       '<div class="p1-tile"><span>Max piek</span><strong id="p1-peak-now">–</strong> <small>kW</small></div></div>' +
       '<div class="p1-meter"><div id="p1-fill"></div></div>' +
-      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW.</p>' +
+      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Is dat niet genoeg, dan pauzeert hij. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW: zet de piek daar ruim boven.</p>' +
       '<div id="p1-edit" hidden>' +
       '<label class="row"><span>Max piek (kW)</span><input id="p1-peak" inputmode="decimal" placeholder="5,0"></label>' +
       '<label class="row"><span>HomeWizard IP</span><input id="p1-ip" inputmode="decimal" placeholder="zoeken"></label>' +
@@ -475,6 +491,8 @@
     laadBatterij().catch(() => {});
     setInterval(() => laadBatterij().catch(() => {}), 10000);
     setInterval(() => laadPiek(false), 10000);
+    laadPauze();
+    setInterval(laadPauze, 5000);
     setInterval(laadPrijzen, 60000);
     return true;
   }
@@ -511,6 +529,11 @@
     p.textContent = TEKST[Number(status)] ?? "";
     p.classList.toggle("fout", [2, 5, 6, 7, 8].includes(Number(status)));
   }
+
+  const laadPauze = () =>
+    get(LAADPAUZE)
+      .then((j) => document.documentElement.classList.toggle("p1-gepauzeerd", String(j.value) === "1"))
+      .catch(() => {});
 
   async function laadPiek(velden) {
     try {

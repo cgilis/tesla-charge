@@ -16,6 +16,10 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 - Max piek (kW), number "Max piek": het bordje houdt `active_power_w` (afname; injectie
   telt als 0) onder die piek door de laadstroom te regelen. Omlaag meteen, omhoog
   max 2 A per 30 s, nooit onder 5 A (Tesla-minimum; op 3 fasen ~3,5 kW).
+- Laadpauze (`piek.h`, test `test/piek_test.cpp`): zit de auto op 5 A en is het gemiddelde van 2 min nog boven de piek,
+  dan stopt het laden via `controller().stop_charging()`; de oude stand (planning of nu laden) staat in
+  `p1_pauze_mode` (flash) en komt terug met `restore_mode()`. Hervatten na minstens 10 min, als huis + thuisbatterij +
+  auto op 5 A onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
 - HomeWizard: eigen FreeRTOS-taak leest `http://<ip>/api/v1/data` (lokale API v1, geen
   knop nodig) om de 5 s tijdens het laden, time-out 3 s. Niet via `http_request`, om de
   scheduler (ntfy, prijzen) niet te storen.

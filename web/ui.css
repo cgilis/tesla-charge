@@ -550,3 +550,20 @@ a.button[href*="buymeacoffee"] { display: none; }
 #p1-restart:hover {
   color: var(--red);
 }
+
+/* Laadpauze: neemt de plaats in van de status */
+#p1-pauze {
+  display: none;
+}
+.p1-gepauzeerd #p1-pauze {
+  display: block;
+}
+.p1-gepauzeerd #status-card > .row {
+  display: none;
+}
+#p1-pauze strong {
+  font-size: 22px;
+}
+#p1-pauze button {
+  margin-top: 12px;
+}
