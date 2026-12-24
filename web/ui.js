@@ -257,6 +257,9 @@
   const ICOON =
     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>';
 
+  const STEKKER_SVG = (px) =>
+    `<svg width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="#a86e12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v4M15 2v4"></path><path d="M7 6h10v4a5 5 0 0 1-10 0z"></path><path d="M12 15v2a3 3 0 0 0 3 3h3"></path></svg>`;
+
   function bouw() {
     const settings = $id("settings-card");
     const bar = document.querySelector("header.bar");
@@ -274,6 +277,11 @@
       else settings.scrollIntoView({ behavior: "smooth" });
     });
     bar.appendChild(knop);
+    // Ons logo linksboven: de stekker in amber, met de naam. Het logo van de scheduler verdwijnt (CSS).
+    const merk = document.createElement("div");
+    merk.id = "p1-brand";
+    merk.innerHTML = `<span>${STEKKER_SVG(18)}</span><b>Tesla Charge</b>`;
+    bar.prepend(merk);
     // Tijdens de setup toont de scheduler geen Instellingen: dan ook geen knop die niets doet.
     const toonKnop = () => {
       knop.hidden = settings.hidden || getComputedStyle(settings).display === "none";
@@ -499,23 +507,19 @@
     if (bouw()) clearInterval(wacht);
   }, 200);
 
-  // Icoon van de pagina (tabblad, beginscherm): het logo linksboven, wit op het zwart van de knoppen,
-  // in plaats van dat van de scheduler op zijn blauw. Getekend nadat de scheduler het zijne zette.
-  const ZWART = "#16161a";
+  // Icoon van de pagina (tabblad, beginscherm): ons logo, de stekker in amber op zijn lichte vlak,
+  // in plaats van dat van de scheduler. Getekend nadat de scheduler het zijne zette.
   async function icoon() {
     const logo = new Image();
     logo.src = `data:image/svg+xml,${encodeURIComponent(
-      LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" ').replaceAll(
-        "currentColor",
-        ZWART,
-      ),
+      STEKKER_SVG(24).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '),
     )}`;
     await logo.decode();
     const doek = Object.assign(document.createElement("canvas"), { width: 180, height: 180 });
     const d = doek.getContext("2d");
-    d.fillStyle = ZWART;
+    d.fillStyle = "#fbf1e0";
     d.fillRect(0, 0, 180, 180);
-    d.drawImage(logo, 33, 33, 116, 116);
+    d.drawImage(logo, 30, 30, 120, 120);
     const url = doek.toDataURL();
     for (const l of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')) l.remove();
     document.head.insertAdjacentHTML(
@@ -523,6 +527,7 @@
       `<link rel="icon" href="${url}"><link rel="apple-touch-icon" href="${url}">`,
     );
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#f5f6f8");
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Tesla Charge");
   }
   let icoonGezet = false;
   const zetIcoon = () => {

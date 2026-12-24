@@ -53,15 +53,40 @@ body {
   color: var(--text);
   border-bottom: 0;
 }
-/* Het logo linksboven als het icoon van de pagina: wit op zwart. */
+/* Linksboven ons logo (de stekker in amber) met de naam; dat van de scheduler niet. */
 .bar > svg {
-  box-sizing: border-box;
-  width: 34px;
-  height: 34px;
-  padding: 6px;
+  display: none;
+}
+#p1-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+  white-space: nowrap;
+}
+#p1-brand b {
+  font-weight: inherit;
+}
+.bar {
+  flex-wrap: nowrap;
+}
+/* Op een smalle telefoon past de naam er niet naast de drie pillen: dan alleen het logo. */
+@media (max-width: 430px) {
+  #p1-brand b {
+    display: none;
+  }
+}
+#p1-brand > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border-radius: 9px;
-  background: #16161a;
-  color: #16161a;
+  background: #fbf1e0;
 }
 .pill {
   background: var(--card);
