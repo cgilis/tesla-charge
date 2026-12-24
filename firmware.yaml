@@ -130,6 +130,31 @@ globals:
     initial_value: "0"
 
 interval:
+  # Afrekening per uur: maak van elk volledig uur (4 kwartieren) één prijs, het gemiddelde, en plan opnieuw.
+  - interval: 10s
+    then:
+      - lambda: |-
+          if (!id(p1_per_uur).state) return;
+          auto &c = id(scheduler_id).controller();
+          std::vector<std::pair<int64_t, float>> s;
+          c.prices.for_each(0, std::numeric_limits<int64_t>::max(), [&](int64_t t, float p) { s.push_back({t, p}); });
+          bool veranderd = false;
+          for (size_t i = 0; i < s.size();) {
+            const int64_t uur = s[i].first - s[i].first % 3600;
+            size_t j = i;
+            float som = 0;
+            while (j < s.size() && s[j].first < uur + 3600) som += s[j++].second;
+            if (j - i == 4) {
+              const float gem = som / 4.0f;
+              for (size_t k = i; k < j; k++)
+                if (std::fabs(s[k].second - gem) > 1e-6f) {
+                  c.prices.set(s[k].first, gem);
+                  veranderd = true;
+                }
+            }
+            i = j;
+          }
+          if (veranderd) c.reschedule();
   # HomeWizard zoeken via mDNS (_hwenergy._tcp, product HWE-P1), in een eigen taak zodat
   # Bluetooth niet stilvalt. Bij opstart zonder IP, op de knop, en als de meter niet antwoordt.
   - interval: 2s
@@ -295,8 +320,50 @@ script:
                 amps: !lambda return id(p1_doel_a);
             - lambda: id(p1_doel_a) = 0;
 
-# Kaart "P1 meter" op de pagina (boven Settings), zonder koffieknop. De workflow zet hier
-# web/p1-card.js in, als base64: ESPHome zet js_url onbewerkt in een HTML-attribuut.
+# Pagina: de stijl en het script van deze repo (web/ui.css, web/ui.js), door de workflow achter die van de
+# scheduler geplakt in web/combined.css en web/combined.js. Lokaal bouwen: eerst die stap uit de workflow draaien.
 web_server:
   log: true   # logboek via /events, om vanop afstand te kunnen zien wat er misloopt
-  js_url: "data:text/javascript;base64,__P1_CARD_JS__"
+  css_include: web/combined.css
+  js_include: web/combined.js
+
+# Afrekening per kwartier of per uur (switch hieronder). Per uur: elk kwartier krijgt het gemiddelde van zijn uur, dus de planning,
+# de getoonde prijzen en de besparing rekenen zoals de factuur. Terug naar per kwartier: de prijstabel wordt
+# leeggemaakt en de scheduler haalt de echte kwartierprijzen opnieuw op (binnen ~5 minuten).
+# Een switch, geen select: de select-component van ESPHome botst met select() in de code van de scheduler.
+switch:
+  - platform: template
+    id: p1_per_uur
+    name: "Afrekening per uur"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_off:
+      - lambda: |-
+          auto &c = id(scheduler_id).controller();
+          c.prices.drop_before(std::numeric_limits<int64_t>::max());
+          c.reschedule();
+
+text_sensor:
+  # De marktprijs per uur voor de grafiek op de pagina: "<start van dit uur, UTC>;<c/kWh>,<c/kWh>,..."
+  - platform: template
+    id: p1_uurprijzen
+    name: "Uurprijzen"
+    update_interval: 60s
+    lambda: |-
+      auto t = id(sntp_time).now();
+      if (!t.is_valid()) return {};
+      const int64_t now = t.timestamp;
+      const int64_t h0 = now - now % 3600;
+      auto &prices = id(scheduler_id).controller().prices;
+      std::string out = std::to_string(h0) + ";";
+      char buf[16];
+      for (int i = 0; i < 48; i++) {
+        float som = 0;
+        int n = 0;
+        prices.for_each(h0 + i * 3600, h0 + (i + 1) * 3600, [&](int64_t, float p) { som += p; n++; });
+        if (n == 0) break;
+        snprintf(buf, sizeof(buf), "%s%.1f", i ? "," : "", som / n * 100.0f);
+        out += buf;
+      }
+      return out;
+

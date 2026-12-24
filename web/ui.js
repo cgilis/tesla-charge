@@ -1,0 +1,449 @@
+// ---------------------------------------------------------------------------------------------------------------------
+// Tesla Scheduler P1: wat deze repo aan de pagina van de scheduler toevoegt. De workflow plakt dit na web_ui.js van de
+// scheduler (zie .github/workflows/release.yml), dus het draait in de browser van de telefoon, niet op het bordje.
+//
+// - Nederlandse teksten: vertaalt de Engelse teksten van de scheduler terwijl de pagina ze tekent.
+// - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
+// - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
+// - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
+// - Instellingen: Afrekening per kwartier of per uur, Opslaan naast Annuleren, Setup opnieuw starten apart.
+// ---------------------------------------------------------------------------------------------------------------------
+(() => {
+  const REPO = "__REPO_URL__";
+  const $id = (id) => document.getElementById(id);
+  const ent = (domain, name) => `/${domain}/${encodeURIComponent(name)}`;
+  const PIEK = ent("number", "Max piek");
+  const AFNAME = ent("sensor", "Huis afname");
+  const IP = ent("text", "HomeWizard IP");
+  const ZOEK = ent("button", "Zoek HomeWizard");
+  const PER_UUR = ent("switch", "Afrekening per uur");
+  const UURPRIJZEN = ent("text_sensor", "Uurprijzen");
+  const VENSTERS = ent("text_sensor", "Charge windows");
+  const get = (url) => fetch(url).then((r) => r.json());
+  const post = (url) =>
+    fetch(url, { method: "POST", body: "" }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+    });
+  const komma = (n, d) => n.toFixed(d).replace(".", ",");
+
+  // --- Vertaling -------------------------------------------------------------------------------------------------
+  const WOORDEN = {
+    "Update available": "Update beschikbaar",
+    Update: "Bijwerken",
+    Later: "Later",
+    "what's new": "wat is er nieuw",
+    "is out, and the board runs": "is uit, en het bordje draait",
+    ". The board downloads it and restarts, in about a minute.":
+      ". Het bordje downloadt ze en herstart, in ongeveer een minuut.",
+    Release: "Versie",
+    "Connecting …": "Verbinden …",
+    "No grid plan selected": "Geen netbeheerder gekozen",
+    "You can select one in Settings, below.": "Kies er een bij Instellingen.",
+    "Above warning price": "Boven de waarschuwingsprijs",
+    "The car still charges: Delete schedule, below, stops it.":
+      "De auto laadt toch: Planning verwijderen, hieronder, stopt dat.",
+    Schedule: "Planning",
+    "Charge limit": "Laadlimiet",
+    "Ready by": "Klaar om",
+    "Create schedule": "Planning maken",
+    "Start charging now": "Nu laden",
+    "Delete schedule": "Planning verwijderen",
+    "Stop charging": "Laden stoppen",
+    Savings: "Besparing",
+    "Last 30 days": "Laatste 30 dagen",
+    "Last 12 months": "Laatste 12 maanden",
+    "Reset savings": "Besparing op nul zetten",
+    Setup: "Instellen",
+    "Country / Area": "Land / zone",
+    "Grid plan": "Netbeheerder",
+    "My plan isn't listed": "Mijn netbeheerder staat er niet bij",
+    "No grid plans here yet.": "Hier nog geen netbeheerders.",
+    "Upload custom plan": "Eigen tariefplan opladen",
+    "Reset custom plan": "Eigen tariefplan wissen",
+    "Contract type": "Soort contract",
+    "Dynamic (spot, exchange)": "Dynamisch (beursprijs)",
+    "Fixed (or a monthly average)": "Vast (of maandgemiddelde)",
+    "Supplier's margin": "Marge leverancier",
+    "Supplier's part": "Deel leverancier",
+    Continue: "Verder",
+    "Continue here": "Hier verdergaan",
+    "Or open": "Of open",
+    "on your phone.": "op je telefoon.",
+    VIN: "VIN",
+    "Battery (kWh)": "Batterij (kWh)",
+    "Charging power (kW)": "Laadvermogen (kW)",
+    "I am in the car with my Tesla key card": "Ik zit in de auto met mijn Tesla-sleutelkaart",
+    "Tap your key card on the console": "Tik met je sleutelkaart op de middenconsole",
+    ", then confirm on the car's screen.": " en bevestig op het scherm van de auto.",
+    "Create key": "Sleutel maken",
+    OK: "OK",
+    Settings: "Instellingen",
+    "Ntfy topic": "Ntfy-onderwerp",
+    "Warning price": "Waarschuwingsprijs",
+    Uptime: "Actief sinds",
+    Version: "Versie",
+    Save: "Opslaan",
+    "Send test message": "Testmelding sturen",
+    "Pair key": "Sleutel opnieuw koppelen",
+    "Restart board": "Bordje herstarten",
+    "Restart setup": "Setup opnieuw starten",
+    Cancel: "Annuleren",
+    none: "geen",
+    or: "of",
+    // de status, van het bordje
+    "Starting up": "Opstarten",
+    "Waiting for car": "Wacht op de auto",
+    "Checking the car": "Auto nakijken",
+    "Not paired": "Niet gekoppeld",
+    "Reading battery": "Batterij uitlezen",
+    "Getting prices": "Prijzen ophalen",
+    Unplugged: "Niet aangesloten",
+    "Charging now": "Laadt nu",
+    "No schedule": "Geen planning",
+    "Charging (battery unknown)": "Laadt (batterij onbekend)",
+    "Charging (no prices)": "Laadt (geen prijzen)",
+    Charging: "Laadt",
+    Charged: "Opgeladen",
+    "Charger has no power": "Laadpaal heeft geen stroom",
+    "Can't start charging": "Kan niet beginnen laden",
+    Starting: "Begint te laden",
+    "Waiting for prices": "Wacht op prijzen",
+    Waiting: "Wacht",
+    // meldingen onderaan
+    "Charging now until you unplug": "Laadt nu tot je de stekker uittrekt",
+    "Make or type a topic first": "Maak of typ eerst een onderwerp",
+    "Savings reset": "Besparing op nul gezet",
+    "Settings saved": "Instellingen opgeslagen",
+    "Settings saved: the board restarts": "Instellingen opgeslagen: het bordje herstart",
+    "The update didn't install. Try again later.": "De update is niet gelukt. Probeer later opnieuw.",
+    "Test message sent": "Testmelding verstuurd",
+    "New topic copied: paste it in the ntfy app": "Nieuw onderwerp gekopieerd: plak het in de ntfy-app",
+    "New topic: copy it, then paste it in the ntfy app": "Nieuw onderwerp: kopieer het en plak het in de ntfy-app",
+    // uitleg achter de vraagtekens
+    "Phone messages come through the ntfy app. The button in the field makes a new topic and copies it: subscribe to it in the app by pasting it, and press Save. Anyone who knows the topic can read the messages.":
+      "Meldingen op je telefoon komen via de ntfy-app. De knop in het veld maakt een nieuw onderwerp en kopieert het: abonneer je erop in de app door het te plakken, en druk op Opslaan. Wie het onderwerp kent, kan de meldingen lezen.",
+    "A schedule that would average this much or more per kWh, with the grid fees, brings a warning here and in its phone message. The car still charges, unless you delete the schedule. Empty for no warning.":
+      "Kost een planning gemiddeld zoveel of meer per kWh, met de nettarieven erbij, dan krijg je hier en op je telefoon een waarschuwing. De auto laadt toch, tenzij je de planning verwijdert. Leeg: geen waarschuwing.",
+    "The battery's usable size tells the board how much to charge. A new board guesses it from the car's model: about 60 kWh for a standard range Model 3 or Y, 75 to 79 for a Long Range, 95 to 100 for a Model S or X.":
+      "De bruikbare grootte van de batterij zegt het bordje hoeveel het moet laden. Een nieuw bordje schat ze op basis van het model: ongeveer 60 kWh voor een Model 3 of Y Standard Range, 75 tot 79 voor een Long Range, 95 tot 100 voor een Model S of X.",
+    "The board needs your car's VIN to find it over Bluetooth and talk to it. It's on the car's screen under Controls → Software, and at the bottom of the Tesla app's home screen. It stays on the board.":
+      "Het bordje heeft het VIN van je auto nodig om hem via Bluetooth te vinden. Je vindt het op het scherm van de auto onder Bediening → Software, en onderaan het startscherm van de Tesla-app. Het blijft op het bordje.",
+    "What the Tesla app shows while the car charges at home, like 11 kW on three phases or 7.4 kW on one. With the battery's size, it tells the board how long charging takes.":
+      "Wat de Tesla-app toont terwijl de auto thuis laadt, zoals 11 kW op drie fasen of 7,4 kW op één. Samen met de batterij weet het bordje zo hoe lang laden duurt.",
+    "What your contract with the supplier says: Dynamic if its price follows the exchange or spot price by the hour, Fixed for a fixed price or one set by the month's average.":
+      "Wat je contract met de leverancier zegt: Dynamisch als de prijs de beursprijs volgt, Vast voor een vaste prijs of een maandgemiddelde.",
+    "What your supplier adds per kWh on top of the exchange price, as your contract says. It doesn't change when the car charges, only the costs the page shows.":
+      "Wat je leverancier per kWh bovenop de beursprijs rekent, zoals in je contract staat. Het verandert niet wanneer de auto laadt, alleen de kosten die de pagina toont.",
+    "Your supplier's own price per kWh, without the grid fees, as on its line of the bill. It doesn't change when the car charges, only the costs the page shows.":
+      "De eigen prijs per kWh van je leverancier, zonder nettarieven, zoals op zijn lijn van de factuur. Het verandert niet wanneer de auto laadt, alleen de kosten die de pagina toont.",
+    "Where you buy electricity: your country, or in Sweden, Norway and Denmark your price area, which your contract names. It sets the market prices, the VAT, the time zone and the grid plans to choose from.":
+      "Waar je stroom koopt: je land, of in Zweden, Noorwegen en Denemarken je prijszone uit je contract. Dat bepaalt de marktprijzen, de btw, de tijdzone en de netbeheerders om uit te kiezen.",
+    "Your grid operator's plan, the part of your bill for bringing the electricity, which your bill names: a plan, a package or a tariff group. Its hours make some times cheaper, and the board charges when the grid fee and the supplier's price together cost the least.":
+      "Het tariefplan van je netbeheerder, het deel van je factuur voor het transport van de stroom. Daardoor zijn sommige uren goedkoper, en het bordje laadt wanneer nettarief en leveranciersprijs samen het minst kosten.",
+    "The next steps are easier in the car. Scan this code with your phone, unplug the board from the computer, and plug it into a phone charger in the garage, or wherever the car charges. Then sit in the car with":
+      "De volgende stappen gaan makkelijker in de auto. Scan deze code met je telefoon, trek het bordje uit de computer en steek het in een telefoonlader in de garage, of waar de auto laadt. Ga dan in de auto zitten met",
+    "your Tesla key card": "je Tesla-sleutelkaart",
+    "The board adds its own key to the car, like a phone key. It can only charge: it":
+      "Het bordje voegt een eigen sleutel toe aan de auto, zoals een telefoonsleutel. Het kan alleen laden: het",
+    "can't unlock or drive the car": "kan de auto niet openen of besturen",
+    "The setup is done: the board charges when it's cheapest. To open this page like an app, add it to your home screen: on an iPhone, Share → Add to Home Screen; on Android, the browser's menu → Add to Home screen.":
+      "De setup is klaar: het bordje laadt wanneer het het goedkoopst is. Om deze pagina als app te openen, zet je ze op je beginscherm: op een iPhone via Deel → Zet op beginscherm, op Android via het menu van de browser → Toevoegen aan startscherm.",
+  };
+  const DAGEN = { Mon: "ma", Tue: "di", Wed: "wo", Thu: "do", Fri: "vr", Sat: "za", Sun: "zo" };
+  const DAGEN_LANG = {
+    Monday: "maandag", Tuesday: "dinsdag", Wednesday: "woensdag", Thursday: "donderdag",
+    Friday: "vrijdag", Saturday: "zaterdag", Sunday: "zondag", Today: "vandaag", Tomorrow: "morgen",
+  };
+  const dagen = (s) =>
+    s.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow)\b/g, (d) => DAGEN_LANG[d])
+      .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
+  const geld = (s) =>
+    s.replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+  const PATRONEN = [
+    [/^Charges at (.+)$/, (m) => `Laadt om ${dagen(m[1])}`],
+    [/^Schedule: (\d+)% by (.+)$/, (m) => `Planning: ${m[1]}% tegen ${dagen(m[2])}`],
+    [/^Didn't work \(no answer\)\. Try again\.$/, () => "Lukte niet (geen antwoord). Probeer opnieuw."],
+    [/^Didn't work \((.+)\)\. Try again\.$/, (m) => `Lukte niet (${m[1]}). Probeer opnieuw.`],
+    [/^ntfy didn't take it \(HTTP (\d+)\)$/, (m) => `ntfy weigerde het (HTTP ${m[1]})`],
+    [
+      /^Compared with the day's average price: (\d+) kWh for (.+?) in the last (30 days|12 months)\. Compared with charging at once on plug-in: (.+?) saved\.$/,
+      (m) =>
+        `Tegenover de gemiddelde dagprijs: ${m[1]} kWh voor ${geld(m[2])} in de laatste ${m[3] === "30 days" ? "30 dagen" : "12 maanden"}. ` +
+        `Tegenover meteen laden bij het insteken: ${geld(m[4])} bespaard.`,
+    ],
+  ];
+  function vertaal(tekst) {
+    const kern = tekst.trim();
+    if (!kern) return tekst;
+    let uit = WOORDEN[kern];
+    if (uit === undefined)
+      for (const [re, f] of PATRONEN) {
+        const m = kern.match(re);
+        if (m) {
+          uit = f(m);
+          break;
+        }
+      }
+    if (uit === undefined) uit = geld(dagen(kern));
+    return uit === kern ? tekst : tekst.replace(kern, uit);
+  }
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg";
+  function vertaalKnoop(n) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const p = n.parentElement;
+      if (!p || p.closest("script, style, textarea") || p.closest(EIGEN)) return;
+      const t = vertaal(n.nodeValue);
+      if (t !== n.nodeValue) n.nodeValue = t;
+      return;
+    }
+    if (n.nodeType !== Node.ELEMENT_NODE || n.closest(EIGEN)) return;
+    for (const attr of ["placeholder", "aria-label", "title"]) {
+      const v = n.getAttribute(attr);
+      if (v) {
+        const t = vertaal(v);
+        if (t !== v) n.setAttribute(attr, t);
+      }
+    }
+    for (const c of n.childNodes) vertaalKnoop(c);
+  }
+
+  // --- Opbouw, zodra de pagina van de scheduler er staat -------------------------------------------------------
+  const ICOON =
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>';
+
+  function bouw() {
+    const settings = $id("settings-card");
+    const bar = document.querySelector("header.bar");
+    if (!settings || !bar || $id("p1-card")) return false;
+    document.documentElement.lang = "nl";
+
+    // Kop: tandwiel naar Instellingen
+    const knop = document.createElement("button");
+    knop.id = "p1-settings-btn";
+    knop.type = "button";
+    knop.setAttribute("aria-label", "Instellingen");
+    knop.innerHTML = ICOON;
+    knop.addEventListener("click", () => {
+      if (!settings.classList.contains("open")) settings.querySelector(".title").click();
+      else settings.scrollIntoView({ behavior: "smooth" });
+    });
+    bar.appendChild(knop);
+
+    // Titel boven de kaarten
+    const main = document.querySelector("main");
+    const kop = document.createElement("div");
+    kop.id = "p1-heading";
+    kop.innerHTML = "<h1>Laden</h1><p>Laadt wanneer stroom het goedkoopst is en houdt het huis onder de piek.</p>";
+    main.prepend(kop);
+
+    // Prijs per uur, na de status
+    const prijzen = document.createElement("section");
+    prijzen.id = "p1-prices";
+    prijzen.className = "card";
+    prijzen.hidden = true;
+    prijzen.innerHTML =
+      '<div class="title">Prijs per uur<span class="p1-legend"><span><i style="background:var(--green)"></i>laden</span><span><i style="background:var(--purple)"></i>duur</span></span></div>' +
+      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
+    $id("status-card").after(prijzen);
+
+    // Piekbegrenzing, voor Instellingen
+    const piek = document.createElement("section");
+    piek.id = "p1-card";
+    piek.className = "card";
+    piek.innerHTML =
+      '<div class="title">Piekbegrenzing</div>' +
+      '<p class="p1-sub" id="p1-meter-sub">HomeWizard P1 zoeken …</p>' +
+      '<div class="p1-tiles"><div class="p1-tile"><span>Nu van het net</span><strong id="p1-grid">–</strong> <small>kW</small></div>' +
+      '<div class="p1-tile"><span>Max piek</span><strong id="p1-peak-now">–</strong> <small>kW</small></div></div>' +
+      '<div class="p1-meter"><div id="p1-fill"></div></div>' +
+      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW.</p>' +
+      '<div id="p1-edit" hidden>' +
+      '<label class="row"><span>Max piek (kW)</span><input id="p1-peak" inputmode="decimal" placeholder="5,0"></label>' +
+      '<label class="row"><span>HomeWizard IP</span><input id="p1-ip" inputmode="decimal" placeholder="zoeken"></label>' +
+      '<p class="note" id="p1-note"></p>' +
+      '<button id="p1-save" class="primary">Opslaan</button><button id="p1-find">HomeWizard opnieuw zoeken</button></div>' +
+      '<button id="p1-open">Piek wijzigen</button>';
+    settings.before(piek);
+
+    // Instellingen: Afrekening na Soort contract
+    const contract = $id("set-price")?.closest(".row");
+    if (contract) {
+      const rij = document.createElement("div");
+      rij.className = "row";
+      rij.innerHTML =
+        '<span>Afrekening</span><div class="p1-seg" role="radiogroup" aria-label="Afrekening">' +
+        '<button type="button" role="radio" data-optie="Per kwartier" aria-checked="false">Per kwartier</button>' +
+        '<button type="button" role="radio" data-optie="Per uur" aria-checked="false">Per uur</button></div>';
+      contract.after(rij);
+      const uitleg = document.createElement("p");
+      uitleg.className = "note";
+      uitleg.id = "p1-afrekening-note";
+      uitleg.textContent = "Zoals je leverancier afrekent. Per uur: de planning kiest de goedkoopste hele uren. Wordt meteen bewaard.";
+      rij.after(uitleg);
+      for (const b of rij.querySelectorAll("button"))
+        b.addEventListener("click", async () => {
+          try {
+            await post(`${PER_UUR}/${b.dataset.optie === "Per uur" ? "turn_on" : "turn_off"}`);
+            toonAfrekening(b.dataset.optie);
+            laadPrijzen();
+          } catch {
+            uitleg.textContent = "Kon de afrekening niet bewaren. Probeer opnieuw.";
+          }
+        });
+    }
+
+    // Instellingen: Opslaan naast Annuleren, Setup opnieuw starten apart
+    const opslaan = $id("save-settings");
+    const annuleren = $id("cancel-settings");
+    const acties = document.createElement("div");
+    acties.id = "p1-actions";
+    opslaan.before(acties);
+    acties.append(opslaan, annuleren);
+    const bordje = document.createElement("div");
+    bordje.className = "p1-group";
+    bordje.textContent = "Bordje";
+    $id("pair-key").before(bordje);
+    const gevaar = document.createElement("div");
+    gevaar.id = "p1-danger";
+    gevaar.innerHTML =
+      '<div class="p1-group">Opgelet</div><p class="note">Wist alle instellingen en de sleutel van de auto. Je begint de setup opnieuw.</p>';
+    gevaar.append($id("restart-setup"));
+    settings.querySelector(".body").append(gevaar);
+
+    // Piekbegrenzing: wijzigen
+    const edit = $id("p1-edit");
+    $id("p1-open").addEventListener("click", () => {
+      edit.hidden = !edit.hidden;
+      $id("p1-open").textContent = edit.hidden ? "Piek wijzigen" : "Sluiten";
+      laadPiek(true);
+    });
+    $id("p1-save").addEventListener("click", async () => {
+      const n = $id("p1-note");
+      const v = parseFloat(String($id("p1-peak").value).replace(",", "."));
+      const a = String($id("p1-ip").value).trim();
+      if (!(v >= 2.5 && v <= 25)) return void (n.textContent = "Kies een piek tussen 2,5 en 25 kW.");
+      if (a && !/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return void (n.textContent = "Een IP-adres ziet eruit als 192.168.1.50.");
+      try {
+        await post(`${PIEK}/set?value=${v}`);
+        await post(`${IP}/set?value=${encodeURIComponent(a)}`);
+        n.textContent = "Opgeslagen.";
+        laadPiek(true);
+      } catch {
+        n.textContent = "Kon niet opslaan. Probeer opnieuw.";
+      }
+    });
+    $id("p1-find").addEventListener("click", async () => {
+      const n = $id("p1-note");
+      n.textContent = "Het netwerk doorzoeken …";
+      try {
+        await post(`${ZOEK}/press`);
+        setTimeout(() => {
+          laadPiek(true);
+          n.textContent = "";
+        }, 6000);
+      } catch {
+        n.textContent = "Kon niet zoeken. Probeer opnieuw.";
+      }
+    });
+
+    vertaalKnoop(document.body);
+    new MutationObserver((lijst) => {
+      for (const m of lijst) {
+        if (m.type === "characterData") vertaalKnoop(m.target);
+        for (const n of m.addedNodes) vertaalKnoop(n);
+        if (m.type === "attributes") vertaalKnoop(m.target);
+      }
+      for (const a of document.querySelectorAll('#update-card a[href*="/releases"]')) a.href = `${REPO}/releases`;
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["placeholder", "aria-label", "title"],
+    });
+
+    laadPiek(true);
+    laadPrijzen();
+    laadAfrekening();
+    setInterval(() => laadPiek(false), 10000);
+    setInterval(laadPrijzen, 60000);
+    return true;
+  }
+
+  // --- Gegevens ------------------------------------------------------------------------------------------------
+  function toonAfrekening(optie) {
+    for (const b of document.querySelectorAll(".p1-seg button"))
+      b.setAttribute("aria-checked", String(b.dataset.optie === optie));
+    const sub = $id("p1-prices-sub");
+    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder nettarief" : "Marktprijs, uurgemiddelde van de kwartieren, zonder nettarief";
+  }
+  const laadAfrekening = () =>
+    get(PER_UUR).then((j) => toonAfrekening(j.value === true || j.state === "ON" ? "Per uur" : "Per kwartier")).catch(() => {});
+
+  async function laadPiek(velden) {
+    try {
+      const [p, a, ip] = await Promise.all([get(PIEK), get(AFNAME), get(IP)]);
+      const piek = parseFloat(p.value);
+      const afname = parseFloat(a.value);
+      $id("p1-peak-now").textContent = isNaN(piek) ? "–" : komma(piek, 1);
+      $id("p1-grid").textContent = isNaN(afname) ? "–" : komma(afname, 2);
+      $id("p1-fill").style.width = isNaN(afname) || isNaN(piek) ? "0" : `${Math.min(100, (afname / piek) * 100)}%`;
+      $id("p1-meter-sub").textContent = ip.value
+        ? `HomeWizard P1 op ${ip.value}${isNaN(afname) ? " · meting alleen tijdens het laden" : ""}`
+        : "HomeWizard P1 niet gevonden: zet de lokale API aan in de HomeWizard-app";
+      if (velden) {
+        $id("p1-peak").value = isNaN(piek) ? "" : komma(piek, 1);
+        $id("p1-ip").value = ip.value || "";
+      }
+    } catch {}
+  }
+
+  async function laadPrijzen() {
+    const kaart = $id("p1-prices");
+    try {
+      const [u, w] = await Promise.all([get(UURPRIJZEN), get(VENSTERS).catch(() => ({ value: "" }))]);
+      const [start, reeks] = String(u.value || "").split(";");
+      const prijzen = (reeks || "").split(",").map((x) => (x === "" ? NaN : Number(x)));
+      if (!start || prijzen.filter((x) => !isNaN(x)).length < 2) return void (kaart.hidden = true);
+      const vensters = String(w.value || "")
+        .split(";")
+        .slice(1)
+        .map((x) => x.split(",").map(Number));
+      const t0 = Number(start);
+      const geldig = prijzen.filter((x) => !isNaN(x));
+      const min = Math.min(0, ...geldig);
+      const max = Math.max(...geldig);
+      const duur = min + (max - min) * 0.7;
+      const balken = $id("p1-bars");
+      balken.textContent = "";
+      prijzen.forEach((p, i) => {
+        const b = document.createElement("div");
+        const van = t0 + i * 3600;
+        const laadt = vensters.some(([s, e]) => s < van + 3600 && e > van);
+        if (laadt) b.className = "charge";
+        else if (p >= duur) b.className = "dear";
+        if (i === 0) b.classList.add("now");
+        b.style.height = isNaN(p) ? "0" : `${Math.max(3, ((p - min) / (max - min || 1)) * 100)}%`;
+        const u = new Date(van * 1000).getHours();
+        b.title = `${u}u: ${isNaN(p) ? "onbekend" : komma(p, 1) + " c/kWh"}${laadt ? " · laden" : ""}`;
+        balken.appendChild(b);
+      });
+      const as = $id("p1-axis");
+      as.textContent = "";
+      const stap = Math.max(1, Math.ceil(prijzen.length / 5));
+      for (let i = 0; i < prijzen.length; i += stap) {
+        const s = document.createElement("span");
+        const u = new Date((t0 + i * 3600) * 1000).getHours();
+        s.textContent = i === 0 ? `nu ${u}u` : `${u}u`;
+        as.appendChild(s);
+      }
+      kaart.hidden = false;
+    } catch {
+      kaart.hidden = true;
+    }
+  }
+
+  const wacht = setInterval(() => {
+    if (bouw()) clearInterval(wacht);
+  }, 200);
+})();
