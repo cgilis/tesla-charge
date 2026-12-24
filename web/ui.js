@@ -152,6 +152,8 @@
     // meldingen onderaan
     "Charging now until you unplug": "Laadt nu tot je de stekker uittrekt",
     "Make or type a topic first": "Maak of typ eerst een onderwerp",
+    "Schedule deleted": "Planning verwijderd",
+    "Charging stopped": "Laden gestopt",
     "Savings reset": "Besparing op nul gezet",
     "Settings saved": "Instellingen opgeslagen",
     "Settings saved: the board restarts": "Instellingen opgeslagen: het bordje herstart",
@@ -356,6 +358,19 @@
           }
         });
     }
+
+    // Planning: Nu laden naast Planning verwijderen, zodat je niet eerst de planning moet wissen. Het bordje laadt dan
+    // meteen, met dezelfde knop als de scheduler toont wanneer er geen planning is.
+    const verwijderen = $id("delete-schedule");
+    const duo = document.createElement("div");
+    duo.id = "p1-plan-actions";
+    const nuLaden = document.createElement("button");
+    nuLaden.id = "p1-charge-now";
+    nuLaden.type = "button";
+    nuLaden.textContent = "Nu laden";
+    nuLaden.addEventListener("click", () => $id("charge-now").click());
+    verwijderen.before(duo);
+    duo.append(nuLaden, verwijderen);
 
     // Instellingen: thuisbatterij. Omvormer en stick liggen vast in de firmware, hier alleen ter info.
     const batterij = document.createElement("div");
