@@ -29,13 +29,15 @@ jobs:
       - name: ESPHome
         run: pip install "esphome==$ESPHOME_VERSION"
 
-      - name: Paginascript en repo-adres invullen
+      - name: Pagina samenstellen en repo-adres invullen
         run: |
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          sed -i "s#__REPO_URL__#$repo#g" web/p1-card.js firmware.yaml
-          js=$(base64 -w0 web/p1-card.js)
-          sed -i "s#__P1_CARD_JS__#$js#" firmware.yaml
-          ! grep -n "__" firmware.yaml | grep -v "^ *#"
+          upstream_ref=$(sed -n 's/^  version: \(v[0-9.]*\).*/\1/p' firmware.yaml)
+          raw="https://raw.githubusercontent.com/zygimantas/esphome-tesla-ble-scheduler/$upstream_ref/web"
+          sed -i "s#__REPO_URL__#$repo#g" web/ui.js firmware.yaml
+          { curl -fsSL "$raw/web_ui.css"; echo; cat web/ui.css; } > web/combined.css
+          { curl -fsSL "$raw/web_ui.js"; echo; cat web/ui.js; } > web/combined.js
+          ! grep -n "__REPO_URL__" firmware.yaml web/combined.js
 
       - name: Firmware bouwen
         run: |

@@ -22,11 +22,23 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 - IP: text "HomeWizard IP"; automatisch gezocht via mDNS `_hwenergy._tcp` met
   `product_type` HWE-P1, in een eigen taak. Opnieuw zoeken bij 30 s geen meting.
 - Vangnet: 30 s geen meting tijdens het laden -> laadstroom naar 6 A.
-- Pagina: `web/p1-card.js` voegt de kaart "P1 meter" toe boven Settings, verbergt de
-  koffieknop en laat "what's new" naar deze repo wijzen. Gaat als base64 in `js_url`,
-  want ESPHome zet `js_url` onbewerkt in een HTML-attribuut (aanhalingstekens braken het).
+- Pagina: `web/ui.js` en `web/ui.css` (nieuwe stijl, alles in het Nederlands, tandwiel
+  rechtsboven, kaarten Piekbegrenzing en Uurprijzen, koffieknop weg). De workflow plakt ze
+  achter upstream `web_ui.js`/`web_ui.css` (tag uit `version:`) tot `web/combined.*`, die via
+  `js_include`/`css_include` in de firmware gaan (niet in git). Vertaling via MutationObserver
+  op de Engelse teksten van upstream: na een upstream-update de teksten nakijken.
+- Afrekening: switch "Afrekening per uur" (uit = per kwartier). Per uur zet het bordje elk
+  volledig uur op het gemiddelde van zijn vier kwartierprijzen en plant opnieuw. Een switch en
+  geen `select`: de ESPHome-component `select` botst met POSIX `select()` in de scheduler.
 - Updates: `update` + `ota: http_request` op de manifest van deze repo; de pagina toont
   dan "Update available". Geen ondertekening (de originele scheduler doet dat wel).
+
+## Gepland, nog niet gebouwd: Solis-batterij
+
+Omvormer Solis S6-EH3P10K2-H, datalogger S2-WL-ST (op maat ingesteld, niet door de gebruiker).
+Idee: toggle "Batterij vasthouden tijdens laden" via Modbus TCP op de logger (poort 502).
+Eerst registers uitlezen en nagaan of de logger dan nog met SolisCloud verbonden blijft.
+Alleen schrijven bij start en einde van het laden (EEPROM).
 
 ## Valkuilen
 

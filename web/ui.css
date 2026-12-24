@@ -1,0 +1,360 @@
+/* ---------------------------------------------------------------------------------------------------------------
+   Tesla Scheduler P1: eigen stijl, na web_ui.css van de scheduler geplakt (zie de workflow). Rustige grijze
+   achtergrond, witte kaarten, kleur alleen waar ze iets betekent: groen = laden/goedkoop, paars = duur,
+   amber = piek/zon, rood = gevaar. De primaire knop is zwart, zodat paars maar één betekenis heeft.
+   --------------------------------------------------------------------------------------------------------------- */
+:root {
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --text: #16161a;
+  --muted: #5d5f66;
+  --line: #e7e8ec;
+  --field: #dcdee3;
+  --control: #eef0f3;
+  --accent: #16161a;
+  --on-accent: #ffffff;
+  --green: #2f9e57;
+  --green-text: #2f7a48;
+  --green-soft: #e8f5ec;
+  --purple: #7a55c7;
+  --amber: #c9871a;
+  --red: #b4352a;
+  --red-line: #f1d4d1;
+  --orange: #c9871a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111114;
+    --card: #1b1b1f;
+    --text: #ececf0;
+    --muted: #a3a5ad;
+    --line: #2c2d33;
+    --field: #3a3b42;
+    --control: #26272c;
+    --accent: #ececf0;
+    --on-accent: #111114;
+    --green-text: #6fd08f;
+    --green-soft: #1e3326;
+    --red: #f08a80;
+    --red-line: #4a2a27;
+  }
+}
+
+html,
+body {
+  font-family: -apple-system, system-ui, "SF Pro Text", Inter, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* De kop: geen gekleurde balk meer, de achtergrond draagt hem. */
+.bar {
+  background: var(--bg);
+  color: var(--text);
+  border-bottom: 0;
+}
+.bar > svg {
+  color: var(--text);
+}
+.pill {
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: 500;
+}
+.pill.warn {
+  background: #fbeedb;
+  border-color: #f1dcb8;
+  color: #8a5a10;
+}
+.pill.none {
+  background: #fbe4e1;
+  border-color: var(--red-line);
+  color: var(--red);
+}
+#p1-settings-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  margin: 0 -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+}
+
+main {
+  padding-top: 4px;
+}
+#p1-heading {
+  padding: 8px 4px 14px;
+}
+#p1-heading h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+#p1-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Kaarten */
+.card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px;
+  margin: 0 0 14px;
+  box-shadow: none;
+}
+.title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.row {
+  border-top-color: var(--control);
+  min-height: 52px;
+}
+.row strong {
+  color: var(--text);
+}
+.note {
+  color: var(--muted);
+}
+#status {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+#status-card .row {
+  min-height: 40px;
+}
+
+/* Velden */
+select,
+input:not([type="checkbox"]) {
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--card);
+}
+select {
+  padding-right: 30px;
+}
+input[type="checkbox"] {
+  accent-color: var(--green);
+}
+
+/* Knoppen: zwart = de volgende stap, omlijnd = gewoon, rood omlijnd = gevaar. */
+button,
+.button {
+  border: 1px solid var(--field);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--card);
+}
+button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.red {
+  color: #ffffff;
+  background: #c4372c;
+  border-color: #c4372c;
+}
+button.danger {
+  color: var(--red);
+  border-color: var(--red-line);
+}
+.info {
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+/* Settings: Opslaan en Annuleren naast elkaar, de rest als rustige rijen, de reset apart. */
+#p1-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+#p1-actions button {
+  margin: 0;
+}
+#p1-actions #save-settings {
+  flex: 2;
+}
+#p1-actions #cancel-settings {
+  flex: 1;
+}
+#test-topic {
+  width: auto;
+  min-height: 40px;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#settings-card #pair-key,
+#settings-card #restart {
+  color: var(--text);
+  border-color: var(--field);
+}
+.p1-group {
+  margin: 22px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#p1-danger {
+  margin-top: 22px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--red-line);
+  border-radius: 16px;
+}
+#p1-danger .p1-group {
+  margin: 0 0 4px;
+  color: var(--red);
+}
+#p1-danger .note {
+  margin-top: 0;
+}
+
+/* Afrekening: per kwartier of per uur */
+.p1-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--control);
+}
+.p1-seg button {
+  width: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.p1-seg button[aria-checked="true"] {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Prijs per uur */
+.p1-legend {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.p1-legend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.p1-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.p1-sub {
+  margin: -2px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+#p1-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+}
+#p1-bars div {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--control);
+}
+#p1-bars .charge {
+  background: var(--green);
+}
+#p1-bars .dear {
+  background: var(--purple);
+}
+#p1-bars .now {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+#p1-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Piekbegrenzing */
+.p1-tiles {
+  display: flex;
+  gap: 12px;
+}
+.p1-tile {
+  flex: 1;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.p1-tile span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.p1-tile strong {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.p1-tile small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.p1-meter {
+  height: 8px;
+  margin-top: 14px;
+  border-radius: 999px;
+  background: var(--control);
+  overflow: hidden;
+}
+.p1-meter div {
+  height: 100%;
+  width: 0;
+  background: var(--amber);
+  transition: width 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .p1-meter div {
+    transition: none;
+  }
+}
+
+/* De koffieknop van de scheduler: niet op deze pagina. */
+a.button[href*="buymeacoffee"] { display: none; }
