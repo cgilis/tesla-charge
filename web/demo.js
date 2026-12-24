@@ -1,30 +1,28 @@
 // ---------------------------------------------------------------------------------------------------------------------
-// Demo: de pagina tonen met voorbeeldgegevens, zonder eerst de setup te doen. Te openen met de knop in de setup of in
-// Instellingen, of met http://tesla.local/?demo. "Demo afsluiten" gaat terug naar het echte bordje.
+// Demo: de pagina met voorbeeldgegevens, op https://cgilis.github.io/tesla-charge/ en niet op het bordje. Dit vervangt
+// fetch() en EventSource door een bordje dat alleen in deze browser bestaat: geen echt bordje, auto of omvormer.
 //
-// De workflow plakt dit vóór web_ui.js van de scheduler: in de demo vervangt het fetch() en EventSource door een bordje
-// dat alleen in deze browser bestaat. Het echte bordje, de auto en de omvormer krijgen niets; alleen de lijst met landen
-// en netbeheerders (GET /settings/options) wordt gelezen. Een andere telefoon of tab ziet gewoon de echte pagina.
-//
-// Zonder bordje: web/demopagina.py maakt van dezelfde bestanden één losse webpagina, die altijd in de demo staat.
+// web/demopagina.py plakt dit vóór web_ui.js van de scheduler in één losse webpagina; de workflow zet ze online bij elke
+// release. De knoppen op het bordje openen ze met ?terug=<adres van het bordje>, waar "Demo afsluiten" naartoe gaat.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
-  const los = window.p1Demopagina; // { opties }: de losse webpagina, zonder bordje
-  const actief = Boolean(los) || new URLSearchParams(location.search).has("demo");
-  window.p1Demo = {
-    actief,
-    start: () => location.assign("/?demo"),
-    stop: () => location.assign("/"),
-  };
-  if (!actief) return;
+  const los = window.p1Demopagina; // { opties }
   document.documentElement.classList.add("p1-demo");
-  if (los) {
-    document.documentElement.classList.add("p1-los");
-    window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+  window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+
+  // Alleen terug naar een bordje op het eigen netwerk, nooit naar een ander adres dat iemand in de link zet
+  function terugAdres() {
+    try {
+      const u = new URL(new URLSearchParams(location.search).get("terug"));
+      const lokaal = /^([a-z0-9-]+\.local|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/;
+      return u.protocol === "http:" && lokaal.test(u.hostname) ? `${u.origin}/` : null;
+    } catch {
+      return null;
+    }
   }
+  const terug = terugAdres();
 
   const UUR = 3600;
-  const echt = window.fetch.bind(window);
   const nu = () => Math.floor(Date.now() / 1000);
   const twee = (n) => String(n).padStart(2, "0");
   const klok = (s) => `${twee(new Date(s * 1000).getHours())}:${twee(new Date(s * 1000).getMinutes())}`;
@@ -202,7 +200,7 @@
     const url = new URL(wat instanceof Request ? wat.url : wat, "http://demo");
     const pad = decodeURIComponent(url.pathname);
     if (url.host !== "demo" && url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
-    if (pad === "/settings/options") return los ? Response.json(los.opties) : echt("/settings/options");
+    if (pad === "/settings/options") return Response.json(los.opties);
     if (pad === "/settings") {
       if ((init.method ?? "GET") === "GET") return new Response(b.instellingen);
       b.instellingen = init.body;
@@ -224,11 +222,11 @@
     balk.setAttribute("role", "region");
     balk.setAttribute("aria-label", "Demo");
     balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span>";
-    if (!los) {
+    if (terug) {
       const stop = document.createElement("button");
       stop.type = "button";
       stop.textContent = "Demo afsluiten";
-      stop.addEventListener("click", window.p1Demo.stop);
+      stop.addEventListener("click", () => location.assign(terug));
       balk.append(stop);
     }
     document.body.append(balk);

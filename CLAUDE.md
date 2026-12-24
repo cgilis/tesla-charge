@@ -31,10 +31,10 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   achter upstream `web_ui.js`/`web_ui.css` (tag uit `version:`) tot `web/combined.*`, die via
   `js_include`/`css_include` in de firmware gaan (niet in git). Vertaling via MutationObserver
   op de Engelse teksten van upstream: na een upstream-update de teksten nakijken.
-- Demo (`web/demo.js`, vóór `web_ui.js` geplakt): `/?demo` vervangt `fetch` en `EventSource` door een
-  nagebootst bordje in de browser; het echte bordje krijgt alleen `GET /settings/options`. Knoppen in de setup
-  en bij Instellingen, "Demo afsluiten" onderaan. Zonder bordje: `python3 web/demopagina.py demo.html`.
-  Nieuwe entiteit op de pagina: ook in `standen()` zetten.
+- Demo: https://cgilis.github.io/tesla-charge/ (branch `gh-pages`), niet op het bordje. `web/demopagina.py` maakt ze uit
+  `web/demo.js` (nagebootst bordje), upstream en `web/ui.*`; de workflow zet ze bij elke release online. De knoppen op het
+  bordje openen ze met `?terug=<adres>`. Alles wat op de pagina bijkomt, moet ook in de demo werken: nieuwe entiteiten in
+  `standen()` zetten, knoppen in `doe()`.
 - Afrekening: switch "Afrekening per uur" (uit = per kwartier). Per uur zet het bordje elk
   volledig uur op het gemiddelde van zijn vier kwartierprijzen en plant opnieuw. Een switch en
   geen `select`: de ESPHome-component `select` botst met POSIX `select()` in de scheduler.

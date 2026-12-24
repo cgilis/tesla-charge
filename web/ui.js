@@ -12,6 +12,8 @@
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
   const REPO = "__REPO_URL__";
+  // De demo staat online (web/demo.js); "Demo afsluiten" brengt je terug naar dit bordje
+  const openDemo = () => location.assign(`https://cgilis.github.io/tesla-charge/?terug=${encodeURIComponent(location.origin)}`);
   const $id = (id) => document.getElementById(id);
   const ent = (domain, name) => `/${domain}/${encodeURIComponent(name)}`;
   const PIEK = ent("number", "Max piek");
@@ -424,7 +426,7 @@
     demo.id = "p1-demo-open";
     demo.type = "button";
     demo.textContent = "Demo bekijken";
-    demo.addEventListener("click", window.p1Demo.start);
+    demo.addEventListener("click", openDemo);
     $id("pair-key").before(demo);
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
@@ -680,7 +682,7 @@
       demo.id = "p1-demo-setup";
       demo.type = "button";
       demo.textContent = "Eerst een demo bekijken";
-      demo.addEventListener("click", window.p1Demo.start);
+      demo.addEventListener("click", openDemo);
       opnieuw.before(demo);
     }
     opnieuw.hidden = klaar;

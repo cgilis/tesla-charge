@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""De demo als één losse webpagina, zonder bordje: python3 web/demopagina.py demo.html
+"""De demo (https://cgilis.github.io/tesla-charge/) als één losse webpagina: python3 web/demopagina.py demo.html
 
 Dezelfde bestanden als in de firmware (web/demo.js, de pagina van de scheduler, web/ui.js en de stijl), in één HTML-bestand.
 Met --upstream <map> komt de pagina van de scheduler uit een lokale kopie in plaats van GitHub.
