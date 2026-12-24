@@ -101,7 +101,7 @@
       "sensor/Uptime": [Math.round((Date.now() - b.start) / 1000), "s"],
       "sensor/Battery": [Math.floor(b.batterij), "%"],
       "sensor/Charger Power": [b.laadt ? Math.round(b.auto) : 0, "kW"],
-      "sensor/Huis afname": b.laadt ? [Number((b.huis + b.auto).toFixed(2)), "kW"] : [null, "NA"],
+      "sensor/Huis afname": [Number((b.huis + (b.laadt ? b.auto : 0)).toFixed(2)), "kW"],
       "number/Charging Limit": String(b.limiet),
       "number/Max piek": String(b.piek),
       "text/HomeWizard IP": b.ip,

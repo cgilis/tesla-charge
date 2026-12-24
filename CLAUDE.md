@@ -21,7 +21,7 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   `p1_pauze_mode` (flash) en komt terug met `restore_mode()`. Hervatten na minstens 10 min, als huis + thuisbatterij +
   auto op 5 A onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
 - HomeWizard: eigen FreeRTOS-taak leest `http://<ip>/api/v1/data` (lokale API v1, geen
-  knop nodig) om de 5 s tijdens het laden, time-out 3 s. Niet via `http_request`, om de
+  knop nodig) om de 5 s tijdens het laden, anders om de 30 s (alleen om te tonen), time-out 3 s. Niet via `http_request`, om de
   scheduler (ntfy, prijzen) niet te storen.
 - IP: text "HomeWizard IP"; automatisch gezocht via mDNS `_hwenergy._tcp` met
   `product_type` HWE-P1, in een eigen taak. Opnieuw zoeken bij 30 s geen meting.
