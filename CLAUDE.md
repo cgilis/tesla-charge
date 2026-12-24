@@ -52,6 +52,10 @@ Switch "Batterij vasthouden" (standaard uit) zet tijdens het laden de max. ontla
   (evcc #35098). 43118 = 0 hield bij anderen wel (evcc #27675), op verwante modellen.
 - SolisCloud: Solis AI / Smart Strategy / EMS moet volledig uit. Oude stickfirmware verliest de cloud
   tijdens Modbus; vanaf 100121cf / 100141xx gaan ze samen.
+- Sluiten en meteen opnieuw verbinden kan poort 502 van de stick enkele minuten blokkeren (gemeld bij firmware
+  1001318c): daarom één verbinding per klus, en bij fouten steeds langer wachten.
+- Bij de vriend: firmware stick 100171b6 (Modbus daar nog niet nagekeken), batterij 191 V, BMS max 20 A ontladen,
+  omvormer op Modbus-adres 1, in SolisCloud een label "SolisCloud Dispatch" (kan onze instelling overschrijven).
 - Test: `g++ -std=c++17 -pthread test/solis_test.cpp -o /tmp/t && /tmp/t` (loopt ook in de workflow).
 - In solis.h `poll()` uit `<sys/poll.h>` en `::socket()`: ESPHome heeft een eigen namespace `socket`.
 
