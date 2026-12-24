@@ -1,0 +1,3484 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Tesla Charge demo</title>
+<meta name="claude:search" content="Demo van Tesla Charge: een laadregelaar die een Tesla laadt op de goedkoopste uren en het huis onder een maximale piek houdt. Bekijk uurprijzen en planning, start het laden, wijzig de laadlimiet en de piek. Alles met voorbeeldgegevens.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Phone-first page for the Tesla BLE board; see web_ui.js. Sections go from general to specific, the specific ones in
+   the page's order. */
+
+/* --- Theme: light, then dark, as ESPHome Web (web.esphome.io) has them --- */
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --card: #ffffff;
+  --text: #141414;
+  --muted: #5e5e5e;
+  --line: rgba(0, 0, 0, 0.12);
+  --field: rgba(0, 0, 0, 0.28);
+  --control: #ececec;
+  --accent: #009ac7;
+  --red: #e74c3c;
+  --orange: #f39c12;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111111;
+    --card: #1c1c1c;
+    --text: #e1e1e1;
+    --muted: #9b9b9b;
+    --line: rgba(225, 225, 225, 0.12);
+    --field: rgba(225, 225, 225, 0.28);
+    --control: #2c2c2c;
+  }
+}
+
+/* --- Base --- */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    16px / 1.5 system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y; /* scrolls up and down only: no pinch or double-tap zoom, no sideways pan */
+}
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: the hidden attribute must win over every display rule */
+  display: none !important;
+}
+main {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 16px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 28px)
+    calc(env(safe-area-inset-left) + 16px);
+}
+
+/* --- The header bar, as ESPHome Web's: the logo, and the board's Wi-Fi and Bluetooth signals and the car's battery on
+   the right --- */
+/* What the page scrolls into view, a card it opens or an error, stops below the sticky header, even when it wraps. */
+html {
+  scroll-padding-top: calc(env(safe-area-inset-top) + 72px);
+}
+.bar {
+  position: sticky; /* in sight while the page scrolls, by request */
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap; /* a pill goes on below, on the right, where a phone is too narrow for them all */
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-height: calc(env(safe-area-inset-top) + 56px);
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 16px) 8px
+    calc(env(safe-area-inset-left) + 16px);
+  background: var(--accent);
+  color: #fff;
+}
+.bar > svg {
+  flex: none;
+  width: 24px;
+  height: 24px; /* as tall as the pills */
+  margin-right: auto;
+  color: var(--accent);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill svg {
+  width: 14px;
+  height: 14px;
+}
+/* A weak signal or a low battery, in ESPHome Web's warning orange. */
+.pill.warn {
+  background: var(--orange);
+}
+/* No data, once the page has the board's settings, or no board: in a darker red than ESPHome Web's error red, by
+   request, which reads better on the bar's blue. */
+.pill.none {
+  background: #c0392b;
+}
+
+/* --- Cards, with a title; Settings folds open --- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin: 0 0 16px;
+}
+.title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+/* Settings folds: the title opens the card, and its arrow turns. */
+.fold > .title {
+  cursor: pointer;
+}
+.fold > .title::after {
+  content: "›";
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+  transition: transform 0.2s;
+}
+.fold.open > .title::after {
+  transform: rotate(90deg);
+}
+.fold:not(.open) > .title {
+  margin-bottom: 0;
+}
+/* No cards until the settings are in, as they decide between the setup and the rest; only the one with Status while
+   the board restarts or the page has no link to it, and until its status comes; in the setup, only its card, with
+   Update available above it; and of a folded card, only its title. */
+.loading .card,
+.alone .card:not(#status-card),
+.setup .card:not(.step, #update-card),
+.card:not(.open) > .body {
+  display: none;
+}
+
+/* --- Rows: a label on the left, a value or control on the right --- */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+}
+.row:first-child,
+.title + .row,
+hr + .row {
+  border-top: 0;
+}
+/* A value on the right, with a "?" after it, as Savings' have. */
+.row strong {
+  margin-left: auto;
+  font-weight: 400;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* The status on its own, on the left, with its "?" on the right. */
+#status {
+  margin-left: 0;
+  text-align: left;
+}
+
+/* --- Fields: dropdowns, all the same width, with their own arrow, and the other fields like them. 8em fits the
+   widest Ready by, Wed 07:00, beside the arrow. --- */
+select,
+input:not([type="checkbox"]) {
+  width: 8em;
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--field);
+  border-radius: 6px;
+  padding: 6px 12px;
+}
+select {
+  appearance: none;
+  padding-right: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.dropdown {
+  position: relative;
+  flex: none;
+}
+.dropdown::after {
+  content: "▾";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* Locked: only the arrow fades, so the value stays readable; the fill color overrides iOS Safari's own fading. */
+.dropdown:has(select:disabled)::after {
+  opacity: 0.4;
+}
+select:disabled {
+  opacity: 1;
+  -webkit-text-fill-color: var(--text);
+}
+input:not([type="checkbox"]) {
+  text-align: right;
+}
+/* The ntfy topic's field, with its button inside at the end, always there: a new topic, copied. */
+.inline-field {
+  position: relative;
+  display: flex;
+}
+.inline-field input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 44px;
+}
+.inline-field button {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 0;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateY(-50%);
+}
+.inline-field svg {
+  width: 22px;
+  height: 22px;
+}
+/* As big as a finger can tap at ease, with its words. */
+input[type="checkbox"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* --- Buttons, and links that look like one --- */
+button,
+.button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 8px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+}
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+button:active,
+.button:active {
+  opacity: 0.6;
+}
+button.primary {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.red {
+  color: #fff;
+  background: var(--red);
+  border-color: var(--red);
+}
+button.danger {
+  color: var(--red);
+}
+button:disabled {
+  opacity: 0.4;
+}
+
+/* --- Notes, hints and errors --- */
+.note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* As far below the text as a button below a row, in every card. */
+.note + :is(button, .button) {
+  margin-top: 22px;
+}
+/* A field's hint: a small "?" by its name, which opens the words under the field, with room around it for a finger;
+   Status's, a link, looks the same. */
+.info {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0 0 0 6px;
+  padding: 0;
+  color: var(--field);
+  border-color: currentColor; /* the "?" and its box in the fields' border color, and their rounding at its size */
+  border-radius: 4px;
+  font-size: 12px;
+}
+.info::after {
+  content: "";
+  position: absolute;
+  inset: -13px;
+}
+/* A name with a hint: the "?" at the right end, level with the name. */
+.row > span:has(.info) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+}
+/* A hint's words, with a thin line at their left in the fields' border grey, as a quote has, 3px short of their top
+   and bottom: a border can't be shorter than its box. */
+.hint {
+  padding-left: 10px;
+  background: linear-gradient(var(--field), var(--field)) left 3px / 1px calc(100% - 6px) no-repeat;
+}
+.error {
+  color: var(--red);
+}
+/* A field's range, right under it in its row, as the row's gap already parts them. */
+.row > .error {
+  margin-top: 0;
+}
+.note a {
+  color: var(--accent);
+}
+
+/* --- No grid plan selected and Above warning price: in amber, as warnings --- */
+#plan-card,
+#warning-card {
+  border-color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 12%, var(--card));
+}
+
+/* --- Schedule card --- */
+/* Charge limit and Ready by as one group, without a line between them, and the windows a gap below it. */
+#ready-row {
+  border-top: 0;
+}
+#windows {
+  margin-top: 16px;
+}
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.row.spare {
+  opacity: 0.5;
+}
+
+/* --- Savings card: its rows without lines between them, and one below an open hint as far below it as the hint is
+   below its own row --- */
+#savings-card .row {
+  border-top: 0;
+}
+#savings-card .hint:not([hidden]) + .row {
+  margin-top: 8px;
+}
+
+/* --- The setup and Settings: each field under its name and the card's width, so its choices fit on a phone --- */
+/* Settings by its id without the id's weight, and a field's row by its label without the label's, so these rules weigh
+   no more than .row.check, which comes after them and keeps a box's words beside it; Uptime and Version keep their
+   values on the right. */
+:is(.step, :where(#settings-card)) :where(label).row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 0;
+  margin-top: 16px;
+  border-top: 0;
+}
+:is(.step, :where(#settings-card)) :where(label).row > span:first-child {
+  color: var(--muted);
+  font-size: 13px;
+}
+:is(.step, :where(#settings-card)) select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+/* A field takes the width too, but a checkbox keeps its own size. */
+:is(.step, :where(#settings-card)) .row input:not([type="checkbox"]) {
+  width: auto;
+  text-align: left;
+}
+/* The grid plan's list while it's off: greyed out, unlike a locked dropdown elsewhere. */
+:is(.step, :where(#settings-card)) select:disabled {
+  background: var(--control);
+  -webkit-text-fill-color: var(--muted);
+}
+/* Settings' lines below the prices and above Uptime, as far from the fields on either side. */
+hr {
+  margin: 24px 0 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+/* My plan isn't listed and the key card's: a box before its words, as in a list of options. */
+.row.check {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+/* --- The setup's step for the phone: the page's address as a QR code, black on white in both themes, as cameras
+   read it, 8 px a module, in the middle of the card --- */
+.qr svg {
+  display: block;
+  width: 296px;
+  height: 296px;
+  margin: 16px auto 0;
+  border-radius: 8px;
+}
+/* The address in words, under the code and centred like it. */
+.qr + .note {
+  text-align: center;
+}
+
+/* --- Toast --- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 20px);
+  transform: translateX(-50%);
+  max-width: 90vw;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 15px;
+  text-align: center;
+}
+.toast:empty {
+  padding: 0;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Tesla Scheduler P1: eigen stijl, na web_ui.css van de scheduler geplakt (zie de workflow). Rustige grijze
+   achtergrond, witte kaarten, kleur alleen waar ze iets betekent: groen = laden/goedkoop, paars = duur,
+   amber = piek/zon, rood = gevaar. De primaire knop is zwart, zodat paars maar één betekenis heeft.
+   --------------------------------------------------------------------------------------------------------------- */
+:root {
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --text: #16161a;
+  --muted: #5d5f66;
+  --line: #e7e8ec;
+  --field: #dcdee3;
+  --control: #eef0f3;
+  --accent: #16161a;
+  --on-accent: #ffffff;
+  --green: #2f9e57;
+  --green-text: #2f7a48;
+  --green-soft: #e8f5ec;
+  --purple: #7a55c7;
+  --amber: #c9871a;
+  --red: #b4352a;
+  --red-line: #f1d4d1;
+  --orange: #c9871a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111114;
+    --card: #1b1b1f;
+    --text: #ececf0;
+    --muted: #a3a5ad;
+    --line: #2c2d33;
+    --field: #3a3b42;
+    --control: #26272c;
+    --accent: #ececf0;
+    --on-accent: #111114;
+    --green-text: #6fd08f;
+    --green-soft: #1e3326;
+    --red: #f08a80;
+    --red-line: #4a2a27;
+  }
+}
+
+html,
+body {
+  font-family: -apple-system, system-ui, "SF Pro Text", Inter, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* De kop: geen gekleurde balk meer, de achtergrond draagt hem. */
+.bar {
+  background: var(--bg);
+  color: var(--text);
+  border-bottom: 0;
+}
+/* Linksboven ons logo (de stekker in amber) met de naam; dat van de scheduler niet. */
+.bar > svg {
+  display: none;
+}
+#p1-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+  white-space: nowrap;
+}
+#p1-brand b {
+  font-weight: inherit;
+}
+.bar {
+  flex-wrap: nowrap;
+}
+/* Op een smalle telefoon past de naam er niet naast de drie pillen: dan alleen het logo. */
+@media (max-width: 430px) {
+  #p1-brand b {
+    display: none;
+  }
+}
+#p1-brand > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: #fbf1e0;
+}
+.pill {
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: 500;
+}
+.pill.warn {
+  background: #fbeedb;
+  border-color: #f1dcb8;
+  color: #8a5a10;
+}
+.pill.none {
+  background: #fbe4e1;
+  border-color: var(--red-line);
+  color: var(--red);
+}
+#p1-settings-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  margin: 0 -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+}
+#p1-settings-btn[hidden] {
+  display: none;
+}
+#p1-settings-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+main {
+  padding-top: 4px;
+}
+#p1-heading {
+  padding: 8px 4px 14px;
+}
+#p1-heading h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+#p1-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Kaarten */
+.card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px;
+  margin: 0 0 14px;
+  box-shadow: none;
+}
+.title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.row {
+  border-top-color: var(--control);
+  min-height: 52px;
+}
+.row strong {
+  color: var(--text);
+}
+.note {
+  color: var(--muted);
+}
+#status {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+#status-card .row {
+  min-height: 40px;
+}
+
+/* Velden */
+select,
+input:not([type="checkbox"]) {
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--card);
+}
+select {
+  padding-right: 30px;
+}
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 1.5px solid var(--field);
+  border-radius: 7px;
+  background: var(--card) center / 14px no-repeat;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.6 2.6L11 4.4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Knoppen: zwart = de volgende stap, omlijnd = gewoon, rood omlijnd = gevaar. */
+button,
+.button {
+  border: 1px solid var(--field);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--card);
+}
+button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.red {
+  color: #ffffff;
+  background: #c4372c;
+  border-color: #c4372c;
+}
+button.danger {
+  color: var(--red);
+  border-color: var(--red-line);
+}
+.info {
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+/* Settings: Opslaan en Annuleren naast elkaar, de rest als rustige rijen, de reset apart. */
+#p1-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+#p1-actions button {
+  margin: 0;
+}
+#p1-actions #save-settings {
+  flex: 2;
+}
+#p1-actions #cancel-settings {
+  flex: 1;
+}
+#test-topic {
+  width: auto;
+  min-height: 40px;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#settings-card #pair-key,
+#settings-card #restart {
+  color: var(--text);
+  border-color: var(--field);
+}
+.p1-group {
+  margin: 22px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#p1-danger {
+  margin-top: 22px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--red-line);
+  border-radius: 16px;
+}
+#p1-danger .p1-group {
+  margin: 0 0 4px;
+  color: var(--red);
+}
+#p1-danger .note {
+  margin-top: 0;
+}
+
+/* Afrekening: per kwartier of per uur */
+.p1-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--control);
+}
+.p1-seg button {
+  width: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.p1-seg button[aria-checked="true"] {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Demo: de balk onderaan, en wat in de demo niets te zoeken heeft */
+#p1-demo-bar {
+  position: fixed;
+  z-index: 3;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  background: #fbf1e0;
+  border-top: 1px solid #ecd9b4;
+  color: #5c3c08;
+  font-size: 14px;
+}
+#p1-demo-bar button {
+  width: auto;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #5c3c08;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.p1-demo body {
+  padding-bottom: 72px;
+}
+.p1-demo #toast {
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+}
+.p1-demo :is(#p1-danger, #pair-key, #test-topic, #p1-demo-open) {
+  display: none;
+}
+.p1-los #restart {
+  display: none;
+}
+
+/* Planning: Nu laden en Planning verwijderen naast elkaar */
+#p1-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+#p1-plan-actions button {
+  flex: 1 1 auto;
+  width: auto;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* Thuisbatterij */
+.p1-vast {
+  color: var(--muted);
+  text-align: right;
+}
+#p1-battery-switch {
+  flex: none;
+  width: 50px;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--field);
+  text-align: left;
+  transition: background 0.15s;
+}
+#p1-battery-switch i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s;
+}
+#p1-battery-switch[aria-checked="true"] {
+  background: var(--green);
+}
+#p1-battery-switch[aria-checked="true"] i {
+  transform: translateX(20px);
+}
+#p1-battery-status.fout {
+  color: var(--red);
+}
+
+/* Prijs per uur */
+.p1-legend {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.p1-legend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.p1-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.p1-sub {
+  margin: -2px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+#p1-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+}
+#p1-bars div {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--control);
+}
+#p1-bars .charge {
+  background: var(--green);
+}
+#p1-bars .dear {
+  background: var(--purple);
+}
+#p1-bars .now {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+#p1-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Piekbegrenzing */
+.p1-tiles {
+  display: flex;
+  gap: 12px;
+}
+.p1-tile {
+  flex: 1;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.p1-tile span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.p1-tile strong {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.p1-tile small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.p1-meter {
+  height: 8px;
+  margin-top: 14px;
+  border-radius: 999px;
+  background: var(--control);
+  overflow: hidden;
+}
+.p1-meter div {
+  height: 100%;
+  width: 0;
+  background: var(--amber);
+  transition: width 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .p1-meter div {
+    transition: none;
+  }
+}
+
+/* De koffieknop van de scheduler: niet op deze pagina. */
+a.button[href*="buymeacoffee"] { display: none; }
+
+/* Setup: stap X van 3 en een balk onder de titel. */
+#p1-steps {
+  display: flex;
+  gap: 6px;
+  margin-top: 14px;
+}
+#p1-steps span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+#p1-steps span.klaar {
+  background: var(--accent);
+}
+#p1-heading .p1-stap {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Opnieuw beginnen, onder elke stap van de setup: een stille tekstknop. */
+#p1-restart {
+  display: block;
+  width: auto;
+  min-height: 0;
+  margin: 2px auto 0;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#p1-restart[hidden] {
+  display: none;
+}
+#p1-restart:hover {
+  color: var(--red);
+}
+
+/* Laadpauze: neemt de plaats in van de status */
+#p1-pauze {
+  display: none;
+}
+.p1-gepauzeerd #p1-pauze {
+  display: block;
+}
+.p1-gepauzeerd #status-card > .row {
+  display: none;
+}
+#p1-pauze strong {
+  font-size: 22px;
+}
+#p1-pauze button {
+  margin-top: 12px;
+}
+
+</style>
+</head>
+<body>
+<script>
+window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/Brussels"], "currency": "EUR"}}, "plans": [["be/fluvius-antwerpen", "Fluvius Antwerpen"], ["be/fluvius-halle-vilvoorde", "Fluvius Halle-Vilvoorde"], ["be/fluvius-imewo", "Fluvius Imewo"], ["be/fluvius-kempen", "Fluvius Kempen"], ["be/fluvius-limburg", "Fluvius Limburg"], ["be/fluvius-midden-vlaanderen", "Fluvius Midden-Vlaanderen"], ["be/fluvius-west", "Fluvius West"], ["be/fluvius-zenne-dijle", "Fluvius Zenne-Dijle"]]}};
+// ---------------------------------------------------------------------------------------------------------------------
+// Demo: de pagina tonen met voorbeeldgegevens, zonder eerst de setup te doen. Te openen met de knop in de setup of in
+// Instellingen, of met http://tesla.local/?demo. "Demo afsluiten" gaat terug naar het echte bordje.
+//
+// De workflow plakt dit vóór web_ui.js van de scheduler: in de demo vervangt het fetch() en EventSource door een bordje
+// dat alleen in deze browser bestaat. Het echte bordje, de auto en de omvormer krijgen niets; alleen de lijst met landen
+// en netbeheerders (GET /settings/options) wordt gelezen. Een andere telefoon of tab ziet gewoon de echte pagina.
+//
+// Zonder bordje: web/demopagina.py maakt van dezelfde bestanden één losse webpagina, die altijd in de demo staat.
+// ---------------------------------------------------------------------------------------------------------------------
+(() => {
+  const los = window.p1Demopagina; // { opties }: de losse webpagina, zonder bordje
+  const actief = Boolean(los) || new URLSearchParams(location.search).has("demo");
+  window.p1Demo = {
+    actief,
+    start: () => location.assign("/?demo"),
+    stop: () => location.assign("/"),
+  };
+  if (!actief) return;
+  document.documentElement.classList.add("p1-demo");
+  if (los) {
+    document.documentElement.classList.add("p1-los");
+    window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+  }
+
+  const UUR = 3600;
+  const echt = window.fetch.bind(window);
+  const nu = () => Math.floor(Date.now() / 1000);
+  const twee = (n) => String(n).padStart(2, "0");
+  const klok = (s) => `${twee(new Date(s * 1000).getHours())}:${twee(new Date(s * 1000).getMinutes())}`;
+
+  // Marktprijs in c/kWh per uur van de dag: 's nachts laag, 's middags zon, 's avonds duur.
+  const DAG = [9.1, 8.4, 7.9, 7.6, 7.8, 8.9, 12.4, 15.8, 16.2, 12.7, 8.8, 5.9, 4.2, 3.6, 4.4, 7.1, 11.9, 17.6, 21.3, 20.4, 16.8, 13.5, 11.2, 10.1];
+  const prijs = (s) => DAG[new Date(s * 1000).getHours()] + (new Date(s * 1000).getDate() % 3) * 0.6;
+  const alles = (s) => (((prijs(s) + 1) * 1.06 + 11) / 100).toFixed(3); // met marge, btw en nettarief, in euro
+
+  const b = {
+    batterij: 46, limiet: 80, klaarOm: "07:00:00", eenmalig: "2000-01-01 00:00:00", stand: "schedule", vensters: [],
+    laadt: false, pauze: false, huis: 0.9, auto: 0, piek: 5, ip: "192.168.1.20", perUur: true, vast: true, start: Date.now(),
+    besparing: "EUR;245000,4165,5390,6370;2650000,47700,60950,71550",
+    instellingen:
+      "market:\n  area: BE\n  margin: 0.01\n  vat: 0.06\ngrid:\n  plan: be/fluvius-imewo\n" +
+      "tesla_battery_kwh: 75\ntesla_charging_kw: 11\ntesla_vin: 5YJ3E1EA6KF000000\ntimezone: Europe/Brussels\n",
+  };
+
+  // De goedkoopste uren tot Klaar om, aaneengesloten uren samen in één venster.
+  function plan() {
+    const nodig = Math.ceil((((b.limiet - b.batterij) / 100) * 75) / 11);
+    const eerste = nu() - (nu() % UUR) + UUR;
+    const [u, m] = b.klaarOm.split(":").map(Number);
+    const klaar = new Date();
+    klaar.setHours(u, m, 0, 0);
+    if (klaar <= Date.now()) klaar.setDate(klaar.getDate() + 1);
+    let einde = klaar.getTime() / 1000;
+    const eenmalig = new Date(b.eenmalig.replace(" ", "T")).getTime() / 1000;
+    if (eenmalig > nu()) einde = eenmalig;
+    const uren = [];
+    for (let s = eerste; s + UUR <= einde; s += UUR) uren.push(s);
+    if (nodig > 0 && !uren.length) uren.push(eerste);
+    const gekozen = uren.sort((x, y) => prijs(x) - prijs(y)).slice(0, Math.max(0, nodig)).sort((x, y) => x - y);
+    b.vensters = [];
+    for (const s of gekozen) {
+      const vorig = b.vensters.at(-1);
+      if (vorig && vorig[1] === s) vorig[1] = s + UUR;
+      else b.vensters.push([s, s + UUR]);
+    }
+  }
+
+  // Zoals het bordje: te weinig ruimte voor de auto op zijn minimum is een laadpauze (hier zonder wachttijd)
+  const AUTO_MIN = 3.45;
+
+  function status() {
+    if (b.pauze) return "No schedule";
+    if (b.stand === "none") return "No schedule";
+    if (b.batterij >= b.limiet) return "Charged";
+    if (b.laadt) return b.stand === "now" ? "Charging now" : "Charging";
+    const volgende = b.vensters.find((v) => v[1] > nu());
+    return volgende ? `Charges at ${klok(volgende[0])}` : "Waiting";
+  }
+
+  // Alles wat het bordje meldt, met dezelfde namen als het echte
+  function standen() {
+    const h0 = nu() - (nu() % UUR);
+    const overmorgen = new Date();
+    overmorgen.setHours(48, 0, 0, 0);
+    const reeks = [];
+    for (let s = h0; s < overmorgen / 1000; s += UUR) reeks.push(prijs(s).toFixed(1));
+    const gepland = b.stand === "schedule" && !b.pauze ? b.vensters.filter((v) => v[1] > nu()) : [];
+    const lijst = {
+      "text_sensor/Charging status": status(),
+      "text_sensor/Laadpauze": b.pauze ? "1" : "0",
+      "text_sensor/Charging mode": b.pauze ? "none" : b.stand,
+      "text_sensor/Charge windows": gepland.length ? `EUR;${gepland.map(([s, e]) => `${s},${e},${alles(s)}`).join(";")}` : "",
+      "text_sensor/Price warning": "",
+      "text_sensor/Prices until": String(overmorgen / 1000),
+      "text_sensor/Savings": b.besparing,
+      "text_sensor/Release": "demo",
+      "text_sensor/Charging": b.laadt ? "Charging" : b.batterij >= b.limiet ? "Complete" : "Stopped",
+      "text_sensor/Uurprijzen": `${h0};${reeks.join(",")}`,
+      "text_sensor/Solis": b.vast ? `${b.laadt ? 4 : 3};192.168.1.40;64;0;${b.laadt ? "0.0" : "25.0"}` : "0;0.0.0.0;-1;0;-0.1",
+      "sensor/WiFi Signal": [-58, "dBm"],
+      "sensor/BLE Signal": [-62, "dBm"],
+      "sensor/Uptime": [Math.round((Date.now() - b.start) / 1000), "s"],
+      "sensor/Battery": [Math.floor(b.batterij), "%"],
+      "sensor/Charger Power": [b.laadt ? Math.round(b.auto) : 0, "kW"],
+      "sensor/Huis afname": b.laadt ? [Number((b.huis + b.auto).toFixed(2)), "kW"] : [null, "NA"],
+      "number/Charging Limit": String(b.limiet),
+      "number/Max piek": String(b.piek),
+      "text/HomeWizard IP": b.ip,
+      "time/Ready by": b.klaarOm,
+      "datetime/Ready by once": b.eenmalig,
+      "binary_sensor/Asleep": false,
+      "binary_sensor/Charger": true,
+      "switch/Afrekening per uur": b.perUur,
+      "switch/Batterij vasthouden": b.vast,
+      "update/Firmware": "demo",
+    };
+    return Object.entries(lijst).map(([id, w]) => {
+      if (Array.isArray(w)) return { id, value: w[0], state: w[0] === null ? "NA" : `${w[0]} ${w[1]}` };
+      if (typeof w === "boolean") return { id, value: w, state: w ? "ON" : "OFF" };
+      return { id, value: w, state: id === "update/Firmware" ? "NO UPDATE" : w };
+    });
+  }
+
+  // Een knop, schakelaar of veld van de pagina
+  function doe(domein, naam, actie, waarde) {
+    if (domein === "button") {
+      if (naam === "Create schedule") {
+        b.stand = "schedule";
+        plan();
+      } else if (naam === "Start charging now") b.stand = "now";
+      else if (naam === "Stop charging" || naam === "Laadpauze stoppen") b.stand = "none";
+      else if (naam === "Reset savings") b.besparing = "EUR;0,0,0,0;0,0,0,0";
+      else if (/^Restart/.test(naam)) b.start = Date.now();
+    } else if (domein === "switch") {
+      if (naam === "Afrekening per uur") b.perUur = actie === "turn_on";
+      if (naam === "Batterij vasthouden") b.vast = actie === "turn_on";
+    } else if (naam === "Charging Limit") b.limiet = Number(waarde);
+    else if (naam === "Max piek") b.piek = Number(waarde);
+    else if (naam === "HomeWizard IP") b.ip = waarde || "192.168.1.20";
+    else if (naam === "Ready by") b.klaarOm = waarde;
+    else if (naam === "Ready by once") b.eenmalig = waarde;
+    tik(0);
+  }
+
+  // Het verloop: het huis verbruikt wat, de auto krijgt wat er onder de piek overblijft, de batterij loopt (versneld) vol.
+  const stromen = new Set();
+  function tik(stap = 1) {
+    const inVenster = b.vensters.some(([s, e]) => s <= nu() && nu() < e);
+    if (b.laadt && stap) b.batterij = Math.min(b.limiet, b.batterij + 0.2);
+    const wil = b.batterij < b.limiet && (b.stand === "now" || (b.stand === "schedule" && inVenster));
+    if (stap) b.huis = Math.min(1.4, Math.max(0.4, b.huis + (Math.random() - 0.5) * 0.5));
+    b.pauze = wil && b.huis + AUTO_MIN > b.piek;
+    b.laadt = wil && !b.pauze;
+    b.auto = Math.min(11, Math.max(AUTO_MIN, b.piek - 0.1 - b.huis));
+    for (const s of stromen) s.meld();
+  }
+  plan();
+  tik(0);
+  setInterval(tik, 3000);
+
+  window.EventSource = class extends EventTarget {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSED = 2;
+    readyState = 0;
+    gemeld = {};
+    constructor() {
+      super();
+      setTimeout(() => {
+        if (this.readyState === 2) return;
+        this.readyState = 1;
+        stromen.add(this);
+        this.onopen?.();
+        this.ping();
+        this.klok = setInterval(() => this.ping(), 10000);
+        this.meld();
+      }, 50);
+    }
+    stuur(soort, data) {
+      this.dispatchEvent(new MessageEvent(soort, { data: JSON.stringify(data) }));
+    }
+    ping() {
+      this.stuur("ping", { title: "tesla", uptime: Math.floor((Date.now() - b.start) / 1000) });
+    }
+    meld() {
+      for (const s of standen()) {
+        const tekst = JSON.stringify(s);
+        if (this.gemeld[s.id] === tekst) continue;
+        this.gemeld[s.id] = tekst;
+        this.stuur("state", s);
+      }
+    }
+    close() {
+      this.readyState = 2;
+      clearInterval(this.klok);
+      stromen.delete(this);
+    }
+  };
+
+  window.fetch = async (wat, init = {}) => {
+    const url = new URL(wat instanceof Request ? wat.url : wat, "http://demo");
+    const pad = decodeURIComponent(url.pathname);
+    if (url.host !== "demo" && url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
+    if (pad === "/settings/options") return los ? Response.json(los.opties) : echt("/settings/options");
+    if (pad === "/settings") {
+      if ((init.method ?? "GET") === "GET") return new Response(b.instellingen);
+      b.instellingen = init.body;
+      return new Response("saved");
+    }
+    const [, domein, naam, actie] = pad.split("/");
+    if (actie) {
+      doe(domein, naam, actie, url.searchParams.get("value"));
+      return new Response("");
+    }
+    const stand = standen().find((s) => s.id === `${domein}/${naam}`);
+    return stand ? Response.json(stand) : new Response("", { status: 404 });
+  };
+
+  // De balk onderaan, altijd in beeld: het is een demo, en zo sluit je ze af.
+  setTimeout(() => {
+    const balk = document.createElement("div");
+    balk.id = "p1-demo-bar";
+    balk.setAttribute("role", "region");
+    balk.setAttribute("aria-label", "Demo");
+    balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span>";
+    if (!los) {
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.textContent = "Demo afsluiten";
+      stop.addEventListener("click", window.p1Demo.stop);
+      balk.append(stop);
+    }
+    document.body.append(balk);
+  });
+})();
+
+// Phone-first page for the Tesla BLE board, served by ESPHome's web server in place of its default page (js_url: "").
+// It reads live state from /events and sends actions to the REST API (POST /<domain>/<entity name>/<action>), and
+// shows only what the charging-only key can use. Add ?full to the address for ESPHome's own page (needs internet).
+//
+//   Page           entity names (E), head tags and the page markup
+//   State          what the board reported, the connection, draft (picked, not sent), pending (sent, not reported)
+//   Render         one render per frame, from state to the page
+//   Charge limit   the limit dropdown and sending it
+//   Ready by       the deadline dropdown and sending it: the daily time and the one-off
+//   Schedule       the schedule card: the mode, the charge windows and the schedule buttons
+//   Savings        the savings card
+//   Settings       the setup's steps, the Settings card, and the settings file, sent to the board and back
+//   Board link     /events, POST and toasts
+//   Time and text  clock times, the board's dates and uptime as text
+//   QR code        the page's address as a QR code, for the setup's phone step
+//   Start          wiring, then this page or ESPHome's (?full)
+
+// --- Page ------------------------------------------------------------------
+
+const $ = (id) => document.getElementById(id);
+
+const E = {
+  asleep: "binary_sensor/Asleep",
+  battery: "sensor/Battery",
+  ble: "sensor/BLE Signal",
+  chargeNow: "button/Start charging now",
+  charging: "text_sensor/Charging",
+  checkUpdate: "button/Check for update",
+  createSchedule: "button/Create schedule",
+  firmware: "update/Firmware",
+  limit: "number/Charging Limit",
+  mode: "text_sensor/Charging mode",
+  pair: "button/Pair BLE Key",
+  plug: "binary_sensor/Charger",
+  power: "sensor/Charger Power",
+  pricesUntil: "text_sensor/Prices until",
+  readyBy: "time/Ready by",
+  readyByOnce: "datetime/Ready by once",
+  resetSavings: "button/Reset savings",
+  restart: "button/Restart",
+  restartSetup: "button/Restart setup",
+  savings: "text_sensor/Savings",
+  status: "text_sensor/Charging status",
+  stopCharging: "button/Stop charging",
+  uptime: "sensor/Uptime",
+  version: "text_sensor/Release",
+  warning: "text_sensor/Price warning",
+  wifi: "sensor/WiFi Signal",
+  windows: "text_sensor/Charge windows",
+};
+
+document.head.insertAdjacentHTML(
+  "beforeend",
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+    '<meta name="apple-mobile-web-app-capable" content="yes">' +
+    '<meta name="apple-mobile-web-app-title" content="ETBS">' +
+    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">' +
+    '<meta name="theme-color" content="#009ac7">',
+);
+
+// The logo: a calendar with a plug, white with its details in the header's blue, as ESPHome's logo is.
+const LOGO = `<svg viewBox="0 0 40 40" aria-hidden="true">
+  <rect x="1" y="5" width="32" height="30" rx="4" fill="#fff"/>
+  <rect x="8" y="1" width="5" height="9" rx="2.5" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="21" y="1" width="5" height="9" rx="2.5" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
+  <g fill="currentColor">
+    <rect x="1" y="12" width="32" height="1.5"/>
+    <rect x="14.5" y="17" width="5" height="5" rx="1"/>
+    <rect x="5.5" y="25.5" width="5" height="5" rx="1"/>
+    <rect x="14.5" y="25.5" width="5" height="5" rx="1"/>
+    <circle cx="29" cy="29" r="11"/>
+  </g>
+  <path d="M5.5 20.2l2.3 2.3 4.2-4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="29" cy="29" r="9.25" fill="#fff"/>
+  <g fill="currentColor">
+    <rect x="25.9" y="22.6" width="1.7" height="3.6" rx="0.7"/>
+    <rect x="30.4" y="22.6" width="1.7" height="3.6" rx="0.7"/>
+    <path d="M24.6 26h8.8v2.2a4.4 4.4 0 0 1-8.8 0z"/>
+    <rect x="28.15" y="31.5" width="1.7" height="4.3" rx="0.7"/>
+  </g>
+</svg>`;
+
+// What to do about a plan the list doesn't have: one that other customers have too goes into the list for
+// everyone, and any other goes up as a custom plan, with Upload custom plan below.
+const REPOSITORY = "https://github.com/zygimantas/esphome-tesla-ble-scheduler";
+const PLAN_LINKS =
+  "If your plan is a standard one that other customers have too, " +
+  `<a href="${REPOSITORY}/issues/new?template=grid_plan.yml" target="_blank" rel="noopener">ask for it</a> or ` +
+  `<a href="${REPOSITORY}/blob/main/CONTRIBUTING.md#plans" target="_blank" rel="noopener">add it yourself</a>, and ` +
+  "choose it here once a release brings it. If not, create a custom plan in " +
+  `<a href="${REPOSITORY}/blob/main/plans/README.md#custom-plan" target="_blank" rel="noopener">the plans' ` +
+  "format</a> and upload it below, now or later.";
+
+// A field's "?", which opens its hint under the field.
+const info = (hint, label) =>
+  `<button type="button" class="info" data-hint="${hint}" aria-label="${label}" aria-expanded="false">?</button>`;
+
+// The ntfy topic's button, Material's renew: a new topic.
+const RENEW = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8c-.45-.83-.7-1.79-.7-2.8 0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/>
+</svg>`;
+
+// The header's icons, Material's, in its white: the board's Wi-Fi and Bluetooth, the moon of a car asleep, and the
+// car's battery, with a plug while the car is plugged in.
+const WIFI = `<svg viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Wi-Fi">
+  <path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/>
+</svg>`;
+const BLUETOOTH = `<svg viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Bluetooth">
+  <path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/>
+</svg>`;
+
+const ASLEEP = `<svg id="asleep" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Car asleep" hidden>
+  <path d="M12.34 2.02C6.59 1.82 2 6.42 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.43-8.32-14.96z"/>
+</svg>`;
+const BATTERY = `<svg viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Battery">
+  <path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>
+</svg>`;
+const PLUGGED = `<svg id="plugged" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Car plugged in" hidden>
+  <path d="M16.01 7L16 3h-2v4h-4V3H8v4h-.01C7 6.99 6 7.99 6 8.99v5.49L9.5 18v3h5v-3l3.5-3.51v-5.5c0-1-1-2-1.99-1.99z"/>
+</svg>`;
+
+const PAGE = `
+<header class="bar">
+  ${LOGO}
+  <span class="pill">${WIFI}<span id="wifi">-</span></span>
+  <span class="pill">${BLUETOOTH}<span id="ble">-</span>${ASLEEP}</span>
+  <span class="pill">${BATTERY}<span id="soc">-</span>${PLUGGED}</span>
+</header>
+<main>
+  <section id="update-card" class="card" hidden>
+    <div class="title">Update available</div>
+    <p class="note">Release <span id="update-version"></span> is out, and the board runs <span id="update-current"></span>: <a href="${REPOSITORY}/releases" target="_blank" rel="noopener">what's new</a>. The board downloads it and restarts, in about a minute.</p>
+    <button id="update" class="primary">Update</button>
+    <button id="later">Later</button>
+  </section>
+
+  <section id="status-card" class="card">
+    <div class="row"><strong id="status">Connecting …</strong><a id="status-help" class="button info" target="_blank" rel="noopener" aria-label="What the status means">?</a></div>
+  </section>
+
+  <section id="plan-card" class="card" hidden>
+    <div class="title">No grid plan selected</div>
+    <p class="note"><span id="plan-why"></span> You can select one in Settings, below.</p>
+  </section>
+
+  <section id="warning-card" class="card" hidden>
+    <div class="title">Above warning price</div>
+    <p class="note"><span id="warning-why"></span> The car still charges: Delete schedule, below, stops it.</p>
+  </section>
+
+  <section id="schedule-card" class="card" hidden>
+    <div class="title">Schedule</div>
+    <label class="row"><span>Charge limit</span><span class="dropdown"><select id="limit-select" aria-label="Charge limit"></select></span></label>
+    <label id="ready-row" class="row"><span>Ready by</span><span class="dropdown"><select id="ready-select" aria-label="Ready by"></select></span></label>
+    <div id="schedule-start">
+      <button id="create-schedule" class="primary">Create schedule</button>
+      <div class="or">or</div>
+      <button id="charge-now">Start charging now</button>
+    </div>
+    <div id="schedule-rows">
+      <div id="windows"></div>
+      <button id="delete-schedule" class="danger">Delete schedule</button>
+    </div>
+    <button id="stop-charging" class="red">Stop charging</button>
+  </section>
+
+  <section id="savings-card" class="card" hidden>
+    <div class="title">Savings</div>
+    <div class="row"><span>Last 30 days</span><strong id="saved-month">-</strong>${info("month-hint", "About the last 30 days")}</div>
+    <p id="month-hint" class="note hint" hidden></p>
+    <div class="row"><span>Last 12 months</span><strong id="saved-year">-</strong>${info("year-hint", "About the last 12 months")}</div>
+    <p id="year-hint" class="note hint" hidden></p>
+    <a class="button" href="https://buymeacoffee.com/zygimantas_berziunas" target="_blank" rel="noopener">Buy the developer a coffee</a>
+    <button id="reset-savings" class="danger">Reset savings</button>
+  </section>
+
+  <section id="setup-card" class="card step open">
+    <div class="title">Setup</div>
+    <div class="body">
+      <div id="prices-step">
+        <div id="price-fields">
+        <label class="row"><span>Country / Area${info("area-hint", "About the country or area")}</span><span class="dropdown"><select id="set-area" required></select></span></label>
+        <p id="area-hint" class="note hint" hidden>Where you buy electricity: your country, or in Sweden, Norway and Denmark your price area, which your contract names. It sets the market prices, the VAT, the time zone and the grid plans to choose from.</p>
+        <label id="plan-row" class="row"><span>Grid plan${info("plan-hint", "About the grid plan")}</span><span class="dropdown"><select id="set-plan" required></select></span></label>
+        <p id="plan-hint" class="note hint" hidden>Your grid operator's plan, the part of your bill for bringing the electricity, which your bill names: a plan, a package or a tariff group. Its hours make some times cheaper, and the board charges when the grid fee and the supplier's price together cost the least.</p>
+        <label id="unlisted-row" class="row check"><input id="set-unlisted" type="checkbox"><span>My plan isn't listed</span></label>
+        <p id="plans-note" class="note">No grid plans here yet. ${PLAN_LINKS}</p>
+        <p id="unlisted-note" class="note">${PLAN_LINKS}</p>
+        <button id="upload-plan">Upload custom plan</button>
+        <button id="reset-plan" class="danger">Reset custom plan</button>
+        <input id="plan-file" type="file" accept=".yaml,.yml,.txt" hidden>
+        <label class="row"><span>Contract type${info("price-hint", "About the contract type")}</span><span class="dropdown"><select id="set-price"><option value="market">Dynamic (spot, exchange)</option><option value="fixed">Fixed (or a monthly average)</option></select></span></label>
+        <p id="price-hint" class="note hint" hidden>What your contract with the supplier says: Dynamic if its price follows the exchange or spot price by the hour, Fixed for a fixed price or one set by the month's average.</p>
+        <label id="margin-row" class="row"><span>Supplier's margin${info("margin-hint", "About the supplier's margin")}</span><input id="set-margin" min="0" inputmode="decimal"><span id="margin-range" class="note error" hidden></span></label>
+        <p id="margin-hint" class="note hint" hidden>What your supplier adds per kWh on top of the exchange price, as your contract says. It doesn't change when the car charges, only the costs the page shows.</p>
+        <label id="fixed-row" class="row"><span>Supplier's part${info("fixed-hint", "About the supplier's part")}</span><input id="set-fixed" min="0" inputmode="decimal"><span id="fixed-range" class="note error" hidden></span></label>
+        <p id="fixed-hint" class="note hint" hidden>Your supplier's own price per kWh, without the grid fees, as on its line of the bill. It doesn't change when the car charges, only the costs the page shows.</p>
+        </div>
+        <p class="note error" hidden></p>
+        <button class="primary save">Continue</button>
+      </div>
+      <div id="phone-step" hidden>
+        <p class="note">The next steps are easier in the car. Scan this code with your phone, unplug the board from the computer, and plug it into a phone charger in the garage, or wherever the car charges. Then sit in the car with <strong>your Tesla key card</strong>.</p>
+        <div id="qr" class="qr"></div>
+        <p class="note">Or open <span id="address"></span> on your phone.</p>
+        <button id="here">Continue here</button>
+      </div>
+      <div id="car-step" hidden>
+        <label class="row"><span>VIN${info("vin-hint", "About the VIN")}</span><input id="set-vin" placeholder="17 letters and digits" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></label>
+        <p id="vin-hint" class="note hint" hidden>The board needs your car's VIN to find it over Bluetooth and talk to it. It's on the car's screen under Controls → Software, and at the bottom of the Tesla app's home screen. It stays on the board.</p>
+        <div id="car-fields">
+        <label class="row"><span>Battery (kWh)${info("battery-hint", "About the battery")}</span><input id="set-battery" required min="20" max="200" inputmode="decimal" placeholder="75"><span id="battery-range" class="note error" hidden></span></label>
+        <p id="battery-hint" class="note hint" hidden>The battery's usable size tells the board how much to charge. A new board guesses it from the car's model: about 60 kWh for a standard range Model 3 or Y, 75 to 79 for a Long Range, 95 to 100 for a Model S or X.</p>
+        <label class="row"><span>Charging power (kW)${info("power-hint", "About the charging power")}</span><input id="set-power" required min="1" max="22" inputmode="decimal" placeholder="11"><span id="power-range" class="note error" hidden></span></label>
+        <p id="power-hint" class="note hint" hidden>What the Tesla app shows while the car charges at home, like 11 kW on three phases or 7.4 kW on one. With the battery's size, it tells the board how long charging takes.</p>
+        </div>
+        <p class="note error" hidden></p>
+        <button class="primary save">Continue</button>
+      </div>
+      <div id="key-step" hidden>
+        <p class="note ask">The board adds its own key to the car, like a phone key. It can only charge: it <strong>can't unlock or drive the car</strong>.</p>
+        <label class="row check ask"><input id="key-card" type="checkbox"><span>I am in the car with my Tesla key card</span></label>
+        <p id="key-wait" class="note" hidden><strong>Tap your key card on the console</strong>, then confirm on the car's screen.</p>
+        <button id="pair-now" class="primary">Create key</button>
+      </div>
+      <div id="done-step" hidden>
+        <p class="note">The setup is done: the board charges when it's cheapest. To open this page like an app, add it to your home screen: on an iPhone, Share → Add to Home Screen; on Android, the browser's menu → Add to Home screen.</p>
+        <button id="done" class="primary">OK</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="settings-card" class="card fold">
+    <div class="title">Settings</div>
+    <div class="body">
+      <hr id="prices-line">
+      <label id="topic-row" class="row"><span>Ntfy topic${info("topic-hint", "About phone messages")}</span><span class="inline-field"><input id="set-topic" maxlength="64" pattern="[A-Za-z0-9_\\-]{0,64}" title="The topic's name: up to 64 letters, digits, - and _" autocomplete="off" spellcheck="false" placeholder="none"><button id="topic" type="button" aria-label="A new topic, copied">${RENEW}</button></span></label>
+      <p id="topic-hint" class="note hint" hidden>Phone messages come through the ntfy app. The button in the field makes a new topic and copies it: subscribe to it in the app by pasting it, and press Save. Anyone who knows the topic can read the messages.</p>
+      <label id="warning-row" class="row"><span>Warning price${info("warning-hint", "About the warning price")}</span><input id="set-warning" min="0" inputmode="decimal" placeholder="none"><span id="warning-range" class="note error" hidden></span></label>
+      <p id="warning-hint" class="note hint" hidden>A schedule that would average this much or more per kWh, with the grid fees, brings a warning here and in its phone message. The car still charges, unless you delete the schedule. Empty for no warning.</p>
+      <hr>
+      <div class="row"><span>Uptime</span><strong id="uptime">-</strong></div>
+      <div class="row"><span>Version</span><strong id="version">-</strong></div>
+      <p id="settings-error" class="note error" hidden></p>
+      <button id="save-settings" class="primary">Save</button>
+      <button id="test-topic">Send test message</button>
+      <button id="pair-key" class="danger">Pair key</button>
+      <button id="restart" class="danger">Restart board</button>
+      <button id="restart-setup" class="danger">Restart setup</button>
+      <button id="cancel-settings">Cancel</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status"></div>
+</main>`;
+
+// --- State -----------------------------------------------------------------
+
+// The board's settings file ("" without one, null until read), what the fields offer, from /settings/options, and
+// whether Settings is open.
+const settings = { text: null, options: null, open: false };
+// The setup's step, 1 to 5 (the prices, the phone, the car, its key and done), or 0, and when the key's step asked the
+// car for the key, or 0.
+const setup = { step: 0, asked: 0 };
+// How long the car waits for the key card, about, after the board asks it for its key.
+const KEY_CARD_MS = 30000;
+
+const states = {}; // entity id -> latest state event
+// null until the first connection, then whether live updates from the board are coming in. The Status row says when
+// they aren't.
+let live = null;
+// When the page asked the board to restart, saving settings, with Restart board or with Update, or 0: until the board
+// is back, the page shows only its status, and then loads afresh.
+let restarting = 0;
+// Whether that was Update, which downloads the release before the board restarts, or says it couldn't.
+let updating = false;
+// Whether Later was pressed on Update available, which keeps the card away until the page loads afresh.
+let later = false;
+// Whether the car is plugged in, as the Charger last said outside a charging state of Unknown, when it reads OFF though
+// the car may be plugged in, as Controller::observe_() in charger.h knows.
+let plugged = false;
+// Charge limit and Ready by picked here but not sent yet: the schedule buttons send them.
+const draft = { limit: null, deadline: null };
+// The mode a button should bring, and the limit and Ready by just sent, as { value, until }, shown until the board
+// reports them or `until` passes.
+const pending = { mode: null, limit: null, deadline: null };
+
+// Numbers arrive as JSON numbers from sensors but as strings ("80") from number entities.
+const value = (id) => {
+  const v = states[id]?.value;
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return Number.isFinite(n) ? n : null;
+};
+const text = (id) => {
+  const s = states[id]?.state;
+  return s == null || s === "NA" ? "" : String(s);
+};
+// End of the published prices, in ms (the board sends UTC seconds).
+const pricesUntil = () => Number(text(E.pricesUntil)) * 1000;
+
+// A value just sent from here, kept until the board reports it or `until` passes; else null.
+const stillPending = (sent, board) => (sent && Date.now() < sent.until && board !== sent.value ? sent : null);
+
+// --- Render ----------------------------------------------------------------
+
+let renderQueued = false;
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
+function render() {
+  // Only the card with Status (alone()); until the settings come, no cards, as they decide between the setup and the rest.
+  document.body.classList.toggle("alone", alone());
+  document.body.classList.toggle("loading", settings.text === null && !alone());
+  renderHeader();
+  renderStatus();
+  renderUpdate();
+  renderSchedule(); // before the dropdowns: it drops the draft when they can't change
+  renderLimit();
+  renderReady();
+  renderSavings();
+  renderSetup();
+  renderSettings(); // after the setup, which moves fields between its steps and Settings
+  // a hint shows while its "?" is open and its field is shown
+  for (const button of document.querySelectorAll(".info[data-hint]"))
+    $(button.dataset.hint).hidden =
+      button.getAttribute("aria-expanded") !== "true" || Boolean(button.closest("[hidden]"));
+}
+
+// The header, while the page has the board: the board's signals, a weak one in orange, the moon while the car sleeps,
+// and the car's battery, in orange too below 20%, with a plug while the car is plugged in; a pill without data in red,
+// once the page is loaded.
+function renderHeader() {
+  const loaded = settings.text !== null || live === false;
+  for (const [id, entity, weak] of [
+    ["wifi", E.wifi, -75],
+    ["ble", E.ble, -85],
+  ]) {
+    const signal = live ? value(entity) : null;
+    $(id).textContent = signal == null ? "-" : `${signal.toFixed(0)}\u00a0dBm`; // one piece, as the money is
+    $(id).parentElement.classList.toggle("warn", signal != null && signal < weak);
+    $(id).parentElement.classList.toggle("none", loaded && signal == null);
+  }
+  $("asleep").toggleAttribute("hidden", !live || text(E.asleep) !== "ON");
+  if (text(E.charging) !== "Unknown") plugged = text(E.plug) === "ON";
+  $("plugged").toggleAttribute("hidden", !live || !plugged);
+  const soc = live ? value(E.battery) : null;
+  $("soc").textContent = soc == null ? "-" : `${Math.round(soc)}%`;
+  $("soc").parentElement.classList.toggle("warn", soc != null && Math.round(soc) < 20);
+  $("soc").parentElement.classList.toggle("none", loaded && soc == null);
+}
+
+// The board's status, with the charging power while the car charges (non-breaking spaces keep it one piece), and its
+// "?": the status's own line in docs/status.md, which a text fragment scrolls to.
+function renderStatus() {
+  const charging = ["Charging", "Starting"].includes(text(E.charging));
+  const kw = value(E.power);
+  const power = charging && kw != null ? ` ·\u00a0${kw.toFixed(1)}\u00a0kW` : "";
+  const waiting = updating ? "Updating …" : "Restarting …";
+  const board = !restarting && live !== false; // the board's own status, rather than the page's
+  const said = board ? text(E.status) || "Connecting …" : restarting ? waiting : "No connection";
+  $("status").textContent = board ? said + power : said;
+  const line = said.startsWith("Charges at")
+    ? "Charges at 01:30"
+    : said.startsWith("Settings: ")
+      ? "Settings: …"
+      : `${said}:`;
+  $("status-help").href = `${REPOSITORY}/blob/main/docs/status.md#:~:text=${encodeURIComponent(line)}`;
+}
+
+// A release the board found, which installs only from here, beside the one it runs; what's new opens GitHub's
+// releases, the newest first, each with its notes.
+function renderUpdate() {
+  $("update-card").hidden = later || text(E.firmware) !== "UPDATE AVAILABLE";
+  $("update-version").textContent = states[E.firmware]?.value ?? "";
+  $("update-current").textContent = text(E.version) || "an older one";
+}
+
+// Replaces a dropdown's options, in `groups` if it has them, only when their values or greying changed, as render()
+// runs on every board update; then selects `selected`.
+function setOptions(select, options, selected, groups = options) {
+  const old = select.options;
+  if (
+    old.length !== options.length ||
+    options.some((o, i) => old[i].value !== o.value || old[i].disabled !== o.disabled)
+  )
+    select.replaceChildren(...groups);
+  select.value = selected;
+}
+
+// --- Charge limit ----------------------------------------------------------
+
+const LIMIT_STEPS = [100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50];
+
+// The charge limit to show: one just sent from here until the car confirms it, else the car's own
+// (80% until it reports one).
+function shownLimit() {
+  pending.limit = stillPending(pending.limit, value(E.limit));
+  return Math.round(pending.limit?.value ?? value(E.limit) ?? 80);
+}
+
+// The steps, plus the car's own limit when it's in between (say 83% from the Tesla app).
+function renderLimit() {
+  const select = $("limit-select");
+  if (document.activeElement === select) return;
+  const shown = draft.limit ?? shownLimit();
+  const limits = LIMIT_STEPS.includes(shown) ? LIMIT_STEPS : [...LIMIT_STEPS, shown].sort((a, b) => b - a);
+  const options = limits.map((v) => new Option(`${v}%`, v));
+  setOptions(select, options, shown);
+}
+
+// Sends a changed charge limit to the car; false only if sending failed.
+async function sendLimit() {
+  const limit = draft.limit;
+  if (limit == null || limit === value(E.limit)) return true;
+  pending.limit = { value: limit, until: Date.now() + 20000 };
+  if (await post(E.limit, "set", limit)) return true;
+  pending.limit = null;
+  return false;
+}
+
+// --- Ready by --------------------------------------------------------------
+
+// The half-hours from now to the end of the published prices, as the board doesn't schedule on guesses. The time picked
+// becomes the daily Ready by, which the board remembers; a later day than that time's next occurrence is a one-off.
+
+const HALF_HOUR_MS = 30 * 60 * 1000;
+const CLEAR_ONCE = "2000-01-01 00:00:00"; // Ready by once's "unset" value
+
+// The daily time, the one-off while it's ahead, and the deadline in force.
+function readyBy() {
+  const daily = text(E.readyBy).slice(0, 5);
+  const once = parseBoardTime(text(E.readyByOnce));
+  if (once != null && once > Date.now()) return { daily, once, deadline: once };
+  return { daily, once: null, deadline: /^\d\d:\d\d$/.test(daily) ? nextAt(daily) : null };
+}
+
+// Fills the dropdown with each half-hour that can be picked, like "Thu 07:00", in a group for each day, by request,
+// and the deadline shown, greyed out when it can't be (a daily time whose prices aren't out yet). The hour repeated
+// when the clocks go back is offered once, as the board takes a time in it as the first. The options keep their day,
+// as a closed dropdown shows only the option.
+function fillReady(deadline) {
+  const now = Date.now();
+  const until = pricesUntil();
+  const times = [];
+  for (let t = (Math.floor(now / HALF_HOUR_MS) + 1) * HALF_HOUR_MS; t <= until; t += HALF_HOUR_MS) times.push(t);
+  if (!times.includes(deadline)) times.push(deadline);
+  times.sort((a, b) => a - b);
+  const options = times
+    .map((t) => Object.assign(new Option(dayTime(t), t), { disabled: t <= now || t > until }))
+    .filter((o, i, all) => all.findIndex((p) => p.text === o.text) === i);
+  const groups = [];
+  for (const option of options) {
+    const day = new Date(Number(option.value)).toLocaleDateString("en", { weekday: "long" });
+    if (groups.at(-1)?.label !== day) groups.push(Object.assign(document.createElement("optgroup"), { label: day }));
+    groups.at(-1).append(option);
+  }
+  setOptions($("ready-select"), options, deadline, groups);
+}
+
+function renderReady() {
+  $("ready-row").hidden = pricesUntil() <= Date.now(); // nothing to pick until the board has prices
+  if (document.activeElement === $("ready-select")) return;
+  const board = readyBy().deadline;
+  pending.deadline = stillPending(pending.deadline, board);
+  const deadline = draft.deadline ?? pending.deadline?.value ?? board;
+  if (deadline != null) fillReady(deadline);
+}
+
+// Sends the daily time ("HH:MM") and the one-off (a timestamp, or null to clear it) where they differ from `current`
+// (readyBy()); false if sending failed.
+async function sendReadyBy(time, once, current) {
+  if (time !== current.daily && !(await post(E.readyBy, "set", `${time}:00`))) return false;
+  if (once === current.once) return true;
+  return post(E.readyByOnce, "set", once == null ? CLEAR_ONCE : boardTime(once));
+}
+
+// --- Schedule --------------------------------------------------------------
+
+// The board's mode ("schedule", "now", "none", "unplugged" or "wait"), or the one a button just asked for until the
+// board has it.
+function shownMode() {
+  const board = text(E.mode) || "wait";
+  pending.mode = stillPending(pending.mode, board);
+  return pending.mode?.value ?? board;
+}
+function expectMode(mode) {
+  pending.mode = { value: mode, until: Date.now() + 10000 };
+}
+
+// Both buttons, the schedule with Delete, or Stop while charging regardless of price. Charge limit and Ready by are for
+// a new schedule or charge, so only then can they change.
+function renderSchedule() {
+  const mode = shownMode();
+  // Charge limit and Ready by at the top, always, and below them what the mode offers: nothing while unplugged, and no
+  // card until the board can schedule
+  $("schedule-card").hidden = mode === "wait";
+  $("schedule-start").hidden = mode !== "none";
+  $("schedule-rows").hidden = mode !== "schedule";
+  $("stop-charging").hidden = mode !== "now";
+  const editable = mode === "none";
+  if (!editable) draft.limit = draft.deadline = null;
+  for (const id of ["limit-select", "ready-select"]) $(id).disabled = !editable;
+  // No schedule without prices: the board downloads them after it starts, which takes about a minute.
+  const priced = pricesUntil() > Date.now();
+  $("create-schedule").disabled = !priced || busy;
+  $("create-schedule").textContent = priced ? "Create schedule" : "Getting prices …";
+  renderWindows();
+  // the board's warning while the schedule averages the warning price or more
+  $("warning-card").hidden = !text(E.warning);
+  $("warning-why").textContent = text(E.warning);
+}
+
+// "<currency>;<start>,<end>,<price>[,spare];..." from format_windows() in schedule.h: the windows in UTC
+// seconds with their price per kWh, shown as "Thu 00:00 - 01:00" and "0.076 EUR/kWh", spare ones faded, and one
+// past midnight as "Thu 23:15 - Fri 01:00".
+function renderWindows() {
+  const [currency, ...entries] = text(E.windows).split(";");
+  const rows = entries.filter(Boolean).map((entry) => {
+    const [start, end, amount, spare] = entry.split(",");
+    const row = document.createElement("div");
+    row.className = spare ? "row spare" : "row";
+    const when = document.createElement("span");
+    const sameDay = midnight(start * 1000) === midnight(end * 1000);
+    when.textContent = `${dayTime(start * 1000)} - ${sameDay ? hhmm(end * 1000) : dayTime(end * 1000)}`;
+    const price = document.createElement("strong");
+    price.textContent = `${amount} ${currency}/kWh`;
+    row.append(when, price);
+    return row;
+  });
+  $("windows").replaceChildren(...rows);
+}
+
+// Sends what changed in the draft, then asks the board to schedule, which cancels Start charging now.
+async function createSchedule() {
+  const current = readyBy();
+  let deadline = draft.deadline ?? current.deadline;
+  if (deadline == null) return;
+  // Nothing picked, the daily time stays, though on the night the clocks skip it, its deadline comes an hour later.
+  const time = draft.deadline == null && deadline === nextAt(current.daily) ? current.daily : hhmm(deadline);
+  if (deadline <= Date.now()) deadline = nextAt(time);
+  const once = deadline === nextAt(time) ? null : deadline;
+  pending.deadline = { value: deadline, until: Date.now() + 20000 };
+  const ok = (await sendLimit()) && (await sendReadyBy(time, once, current)) && (await post(E.createSchedule, "press"));
+  if (ok) {
+    expectMode("schedule");
+    toast(`Schedule: ${shownLimit()}% by ${dayTime(deadline)}`);
+  } else {
+    pending.deadline = null;
+  }
+}
+
+// Start charging now: charges at once to the limit shown (sending it if changed); Ready by doesn't apply.
+async function chargeNow() {
+  if ((await sendLimit()) && (await post(E.chargeNow, "press"))) {
+    expectMode("now");
+    toast("Charging now until you unplug");
+  }
+}
+
+// Stop charging and Delete schedule: the board stops charging and keeps the car waiting until a
+// button here, or the car is unplugged.
+async function stopCharging(message) {
+  if (await post(E.stopCharging, "press")) {
+    expectMode("none");
+    toast(message);
+  }
+}
+
+// --- Savings ---------------------------------------------------------------
+
+// "<currency>;<last 30 days>;<last 365 days>" from format_savings() in savings.h, each period as
+// "<Wh>,<paid>,<at the day's average>,<at once>" with the money in hundredths. Saved is the difference.
+function renderSavings() {
+  const [currency, ...periods] = text(E.savings).split(";");
+  $("savings-card").hidden = !currency;
+  if (!currency) return;
+  const [month, year] = periods.map((period) => period.split(",").map(Number));
+  const money = (hundredths) => `${(hundredths / 100).toFixed(2)}\u00a0${currency}`; // one piece when it wraps
+  // each period's saving, and in its hint what it compares and with charging at once
+  for (const [id, period, span] of [
+    ["month", month, "30 days"],
+    ["year", year, "12 months"],
+  ]) {
+    $(`saved-${id}`).textContent = money(period[2] - period[1]);
+    $(`${id}-hint`).textContent =
+      `Compared with the day's average price: ${Math.round(period[0] / 1000)} kWh for ${money(period[1])} in the last ${span}. ` +
+      `Compared with charging at once on plug-in: ${money(period[3] - period[1])} saved.`;
+  }
+}
+
+// --- Settings --------------------------------------------------------------
+
+// The market areas come from the board (GET /settings/options, settings.options.areas), each with its country's VAT in
+// %, which northern Norway (NO4) doesn't charge, its time zones, the main one first, the currency its prices come in and
+// the one the board converts them into (converted), where there is one. Every save writes a time zone from there, and
+// with Dynamic the VAT, as no field asks for them, and the board knows no other zones.
+const vatOf = (area) => settings.options.areas[area].vat;
+// The country of the market area whose time zones have `zone`, like LT for Europe/Vilnius, or undefined.
+const countryOf = (zone) =>
+  Object.keys(settings.options.areas)
+    .find((area) => settings.options.areas[area].zones.includes(zone))
+    ?.slice(0, 2);
+const PHONE_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// The board's time zone, which follows the country: the phone's, where it's one of the country's, as on the Canary
+// Islands, else the country's main one.
+function timeZone() {
+  const { zones } = settings.options.areas[$("set-area").value];
+  return zones.includes(PHONE_ZONE) ? PHONE_ZONE : zones[0];
+}
+// The currency an area's prices are shown in: the country's own where the board converts SMARD's euros into it, else
+// the market's; euros before an area is chosen.
+const currencyOf = (area) => {
+  const known = settings.options?.areas[area];
+  return known?.converted ?? known?.currency ?? "EUR";
+};
+// About a euro in each currency but the euro: the most a supplier's margin or part, or a warning price, per kWh can
+// be, which turns away cents typed for euros.
+const EURO = { CHF: 1, CZK: 25, DKK: 7.5, HUF: 400, NOK: 12, PLN: 4.5, RON: 5, SEK: 12 };
+
+// The settings file's values by place, like "market: area", as the board reads them; deeper lines are a custom plan's.
+function readSettings(file) {
+  const values = {};
+  let section = "";
+  for (const line of file.split("\n")) {
+    const m = /^( *)([^\s#:][^:]*):(?: (.*))?$/.exec(line.trimEnd());
+    if (!m || m[1].length > 2) continue;
+    const [, indent, key] = m;
+    const value = (m[3] ?? "").trimStart();
+    if (!indent) section = value ? "" : key;
+    values[indent ? `${section}: ${key}` : key] = value;
+  }
+  return values;
+}
+
+// What's wrong with a VIN, or "": a Tesla's starts with one of its makers' codes, and its 9th character is a check
+// digit, computed from the others as in North America, which Tesla does for its Shanghai and Berlin cars too.
+const TESLA_MAKERS = ["5YJ", "7SA", "7G2", "LRW", "XP7"];
+function vinProblem(vin) {
+  if (vin.length !== 17) return `A VIN has 17 letters and digits, and this one has ${vin.length}.`;
+  if (!TESLA_MAKERS.includes(vin.slice(0, 3)))
+    return `A Tesla's VIN starts with ${TESLA_MAKERS.slice(0, -1).join(", ")} or ${TESLA_MAKERS[TESLA_MAKERS.length - 1]}: check the first three.`;
+  const value = (c) => (c <= "9" ? Number(c) : Number("12345678123457923456789"["ABCDEFGHJKLMNPRSTUVWXYZ".indexOf(c)]));
+  const weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+  const sum = [...vin].reduce((total, c, i) => total + value(c) * weights[i], 0);
+  return "0123456789X"[sum % 11] === vin[8] ? "" : "This VIN doesn't add up: a letter or digit is off. Check it again.";
+}
+
+// Whether the battery's size is the owner's, typed or saved, rather than a guess the VIN may change.
+let batteryTyped = false;
+// A custom plan, uploaded or saved: a plan's file, which the settings hold under grid: plan:, or "".
+let customPlan = "";
+// The custom plan as the page names it, from its name: line.
+const customPlanLabel = () => {
+  const name = /^name:(.*)$/m.exec(customPlan)?.[1].trim();
+  return name ? `Custom: ${name}` : "Custom plan";
+};
+
+// Whether the settings still have no prices: a market, a grid plan or a fixed price, the same in every hour without
+// a grid plan.
+const unfinished = () => settings.text !== null && !/^(fixed_price|grid|market):/m.test(settings.text);
+// Whether the settings name the car, which the setup's car step adds after the prices.
+const hasCar = () => /^tesla_vin:/m.test(settings.text ?? "");
+
+// A battery's usable size by a Tesla's model, the VIN's 4th character: a new board's guess, which the setup's car step
+// fills in as the VIN is typed, for the owner to check, as the VIN tells the battery itself only in codes that differ
+// by year and by source.
+const BATTERIES = { S: 95, X: 95, 3: 75, Y: 75 };
+const batteryOf = (vin) => BATTERIES[vin[3]] ?? 75;
+
+// Whether the board turned away the settings it has, which then open to be fixed.
+const broken = () => text(E.status).startsWith("Settings: ");
+
+// Whether the page shows only the card with Status, by request: while the board restarts, while the page has no link
+// to it, and until its status comes after connecting, so the cards come together, and Settings isn't there to change
+// while nothing could save it.
+const alone = () => restarting > 0 || live === false || (settings.text !== null && !text(E.status));
+
+// The setup, for a new board, settings without prices or the car, and a key the car doesn't know: one card, Setup, with
+// the step it's at and no way back, by request: the prices, then the phone, whose QR code opens the page there at the
+// car, as its link ends in #car, and which a phone or a tablet skips, then the car, then its key, which ends the setup
+// once the car answers, with a word that it's done and how to add the page to the home screen, until OK. After it, the
+// card goes, and its fields but the VIN, which stays as the setup saved it, as only a new install changes it, move to
+// Settings.
+function renderSetup() {
+  const status = text(E.status);
+  // at the key, the setup waits for the car's answer, past the board's No car yet from before the car's save
+  const waiting = status === "Not paired" || (setup.step === 4 && ["", "No car yet"].includes(status));
+  if (settings.text === null || !(unfinished() || !hasCar() || waiting)) setup.step = setup.step > 0 ? 5 : 0;
+  else if (!setup.step || setup.step === 5)
+    setup.step = unfinished() ? 1 : hasCar() ? 4 : location.hash === "#car" ? 3 : 2;
+  // a phone or a tablet is already the one to take to the car, so it goes on without the QR code
+  if (setup.step === 2 && matchMedia("(pointer: coarse)").matches) setup.step = 3;
+  document.body.classList.toggle("setup", setup.step > 0 && !alone());
+  const card = $("setup-card");
+  card.hidden = !setup.step;
+  card.querySelector(".title").textContent =
+    { 1: "Setup: prices", 2: "Setup: your car", 3: "Setup: your car", 4: "Setup: charging key" }[setup.step] ?? "Setup";
+  for (const [i, id] of ["prices-step", "phone-step", "car-step", "key-step", "done-step"].entries())
+    $(id).hidden = i + 1 !== Math.max(setup.step, 1);
+  // The key's step: the key card in the car, and the board's Bluetooth signal from the car, as its key can't be asked for
+  // without it; once asked, what to do in the car while it waits for the key card, then Try again. Its one button says
+  // what it waits for.
+  if (setup.step !== 4) {
+    // asked anew, and the key card's box ticked anew, by whoever comes back to it, as when the car loses the key
+    setup.asked = 0;
+    $("key-card").checked = false;
+  }
+  const reach = live && value(E.ble) != null;
+  const asking = Date.now() - setup.asked < KEY_CARD_MS;
+  for (const element of $("key-step").querySelectorAll(".ask")) element.hidden = setup.asked > 0;
+  $("key-wait").hidden = !setup.asked;
+  const pair = $("pair-now");
+  pair.textContent = !reach
+    ? "Looking for the car …"
+    : asking
+      ? "Waiting for the car …"
+      : setup.asked
+        ? "Try again"
+        : "Create key";
+  pair.disabled = busy || !reach || asking || (!setup.asked && !$("key-card").checked);
+  // the prices and the car's battery and power, at their steps in the setup and after it in Settings, by request: the
+  // prices above a line, and the battery and the power below it, above the topic
+  for (const [fields, step, next] of [
+    ["price-fields", "prices-step", "prices-line"],
+    ["car-fields", "car-step", "topic-row"],
+  ]) {
+    const before = setup.step ? $(step).querySelector(":scope > .error") : $(next); // not a field's range note
+    if ($(fields).parentElement !== before.parentElement) before.before($(fields));
+  }
+}
+
+// The cards with the settings: No grid plan selected, and Settings, with the board's uptime and version and the fields
+// that the choices above them show.
+function renderSettings() {
+  // Without a grid plan or a custom plan: what the board leaves out, and where a plan goes in.
+  $("plan-card").hidden = !settings.text || unfinished() || /^grid:/m.test(settings.text);
+  $("plan-why").textContent = /^market:/m.test(settings.text)
+    ? "Without it, the board picks the hours by the market price alone, without your grid fees."
+    : "Without it, a fixed price costs the same in every hour, so the board charges at once.";
+  // Settings the board turned away open at once, without Cancel.
+  $("settings-card").classList.toggle("open", broken() || settings.open);
+  $("cancel-settings").hidden = broken();
+  const fixed = $("set-price").value === "fixed";
+  $("margin-row").hidden = fixed;
+  $("fixed-row").hidden = !fixed;
+  // the country's plans, or a custom plan by its name in their place, where there are none too, with Reset custom plan
+  // in place of the box, the notes and Upload custom plan
+  const listed = $("set-plan").options.length > 2;
+  const custom = customPlan !== "";
+  const unlisted = $("set-unlisted").checked && !custom;
+  const notListed = $("set-plan").options[1]; // none until the settings load
+  if (notListed) notListed.text = custom ? customPlanLabel() : "Not listed";
+  $("plan-row").hidden = !listed && !custom;
+  $("unlisted-row").hidden = !listed || custom;
+  $("set-plan").disabled = unlisted || !listed || custom;
+  $("plans-note").hidden = listed || custom || !$("set-area").value;
+  $("unlisted-note").hidden = !unlisted;
+  // Upload custom plan under either note
+  $("upload-plan").hidden = $("plans-note").hidden && !unlisted;
+  $("reset-plan").hidden = !custom;
+  // the prices' names, with their unit, in the currency they're in; a fixed price's supplier part goes on top of the
+  // grid plan's fees, so it's without them, even where the supplier quotes one price with them in
+  const currency = currencyOf($("set-area").value);
+  const unit = `${currency} with VAT per kWh`;
+  $("margin-row").firstElementChild.firstChild.nodeValue = `Supplier's margin (${unit})`;
+  $("fixed-row").firstElementChild.firstChild.nodeValue = `Supplier's part (${unit}, without grid fees)`;
+  $("warning-row").firstElementChild.firstChild.nodeValue = `Warning price (${unit})`;
+  $("set-margin").max = $("set-fixed").max = $("set-warning").max = String(EURO[currency] ?? 1);
+  for (const id of ["set-margin", "set-fixed", "set-warning"]) checkRange($(id)); // the range, and its unit, of the country now
+  $("uptime").textContent = duration(value(E.uptime));
+  $("version").textContent = text(E.version) || "-";
+}
+
+// Says what's wrong at the setup's step, else in Settings, in sight, or "" for nothing.
+function say(problem) {
+  const error =
+    document.querySelector("#setup-card:not([hidden]) > .body > :not([hidden]) > .error") ?? $("settings-error");
+  error.textContent = problem;
+  error.hidden = !problem;
+  if (problem) error.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// Keeps in a field only what `clean` lets through, as it's typed in or pasted into, with the caret where it was.
+function keepOnly(field, clean) {
+  const caret = clean(field.value.slice(0, field.selectionStart)).length;
+  field.value = clean(field.value);
+  field.setSelectionRange(caret, caret);
+}
+
+// Whether the shown fields pass their own checks; else the first that doesn't says why, by the field, and decimal
+// fields show their range under them. A hidden one can't, so it isn't checked.
+const valid = (fields) => {
+  for (const field of fields) if (field.inputMode === "decimal") checkRange(field);
+  return [...fields].every((field) => field.closest("[hidden]") || field.reportValidity());
+};
+
+// A decimal field's range under it, in red, while what it holds is outside it, as the browser says so only at Continue
+// or Save, and Safari on a phone not even then; the unit is the one its name ends in.
+function checkRange(field) {
+  const name = field.closest(".row").firstElementChild.textContent;
+  const unit = name.includes("(") ? name.slice(name.indexOf("(") + 1, name.indexOf(")")) : "";
+  const range = `From ${field.min} to ${field.max} ${unit}`;
+  const number = Number(decimal(field.id));
+  field.setCustomValidity(!field.value.trim() || (number >= field.min && number <= field.max) ? "" : range);
+  const note = $(`${field.id.slice(4)}-range`);
+  note.textContent = range;
+  note.hidden = field.validity.valid;
+}
+
+// A decimal field's value as the settings file has it, with a point, also where a comma was typed: decimal fields are
+// text fields with the decimal keypad, as an iPhone in a country that writes a comma shows only the comma there and
+// turns it away in a number field.
+const decimal = (id) => $(id).value.trim().replace(",", ".");
+
+// Continue, at the setup's prices and car: the step's checks, the car's VIN first, and its save, which the board takes
+// at once while it has no car, as in the setup, then on to the next step.
+async function nextStep() {
+  if (setup.step === 3) {
+    const problem = vinProblem($("set-vin").value);
+    say(problem);
+    if (problem) return;
+  }
+  if (!valid($("setup-card").querySelectorAll("input, select"))) return;
+  if (await sendSettings(formSettings())) setup.step += 1;
+}
+
+// The grid plan chosen, or "" for one that isn't listed or none chosen yet.
+const gridPlan = () => ($("set-plan").value === "none" ? "" : $("set-plan").value);
+
+// The country's plans, with `plan` selected, and My plan isn't listed ticked for "", a home's real plan that
+// isn't in plans/: a box under the list rather than an option in it, as no one should have to search a long list for
+// a way out. A new board's, with `plan` undefined, starts at the country's only plan, as everyone in Spain and
+// Slovenia pays it, or at Choose where there are several, as nearly every home is on one and skipping it would leave
+// out its hours. Choose and Not listed, which render() names after a custom plan, show only in the closed list: Not
+// listed while a custom plan is loaded, in any country, and where the country has no plans, without the box, as its
+// own note says the same.
+function fillPlans(plan) {
+  const country = $("set-area").value.slice(0, 2).toLowerCase();
+  const plans = settings.options.plans.filter(([name]) => name.startsWith(`${country}/`));
+  const closed = [new Option("Choose", ""), new Option("Not listed", "none")];
+  for (const option of closed) option.disabled = option.hidden = true;
+  $("set-plan").replaceChildren(...closed, ...plans.map(([name, title]) => new Option(title, name)));
+  $("set-unlisted").checked = plan === "" && plans.length > 0;
+  const fallback = plan === "" || !plans.length || customPlan ? "none" : plans.length === 1 ? plans[0][0] : "";
+  $("set-plan").value = plans.some(([name]) => name === plan) ? plan : fallback;
+}
+
+// The form, from the board's settings file and what it offers. What the file doesn't have starts as a 75 kWh battery
+// and 11 kW, and on a new board, a dynamic price and the phone's country, where it has only one market area. Without a
+// market, the supplier's price is fixed, and the country the grid plan's or the time zone's, in the first of its market
+// areas, as any of them does.
+function fillSettings() {
+  const values = readSettings(settings.text);
+  const areas = Object.keys(settings.options.areas);
+  // a country by its name, with its market area where it has several, like "Sweden, SE3", or a part, "Italy (north)"
+  const regions = new Intl.DisplayNames(["en"], { type: "region" });
+  const areaName = (area) => {
+    const [code, part] = [area.slice(0, 2), area.split("-")[1]];
+    if (part) return `${regions.of(code)} (${part.toLowerCase()})`;
+    return areas.filter((a) => a.startsWith(code)).length > 1 ? `${regions.of(code)}, ${area}` : regions.of(code);
+  };
+  const areaOptions = areas.map((area) => new Option(areaName(area), area));
+  areaOptions.sort((a, b) => a.text.localeCompare(b.text));
+  const plan = values["grid: plan"] ?? "";
+  const country = unfinished() ? countryOf(PHONE_ZONE) : plan.slice(0, 2).toUpperCase() || countryOf(values.timezone);
+  const ofCountry = areas.filter((area) => area.slice(0, 2) === country);
+  const guess = ofCountry.length === 1 || !unfinished() ? ofCountry[0] : "";
+  // Choose only where there's no guess, like a country with several market areas
+  const area = (values["market: area"] ?? guess ?? "").toUpperCase();
+  $("set-area").replaceChildren(...(areas.includes(area) ? [] : [new Option("Choose", "")]), ...areaOptions);
+  $("set-area").value = areas.includes(area) ? area : "";
+  $("set-price").value = values["market: area"] || unfinished() ? "market" : "fixed";
+  // a custom plan: the lines under grid: plan:, without their indent, where it names no plan from the list
+  const [, under = ""] = /^ {2}plan:\n((?:(?: {4}.*)?\n)*)/m.exec(settings.text) ?? [];
+  customPlan = plan ? "" : under.replace(/^ {4}/gm, "").trimEnd();
+  fillPlans(unfinished() ? undefined : plan);
+  $("set-margin").value = values["market: margin"] ?? "0.00";
+  $("set-fixed").value = values.fixed_price ?? "0.00";
+  $("set-vin").value = values.tesla_vin ?? "";
+  $("set-battery").value = values.tesla_battery_kwh ?? 75;
+  batteryTyped = values.tesla_battery_kwh !== undefined; // a saved size is the owner's
+  $("set-power").value = values.tesla_charging_kw ?? 11;
+  $("set-topic").value = values.ntfy_topic ?? "";
+  $("set-warning").value = values.warning_price ?? "";
+  for (const error of document.querySelectorAll(".error")) error.hidden = true;
+}
+
+// Reads the board's settings and what the form offers, when the page connects and again when the board comes back,
+// as it does after saving settings.
+async function loadSettings() {
+  try {
+    const [file, options] = await Promise.all([
+      fetch("/settings").then((r) => r.text()),
+      fetch("/settings/options").then((r) => r.json()),
+    ]);
+    if (file !== settings.text) {
+      // the setup starts again from what the board has now
+      setup.step = 0;
+      settings.text = file;
+      settings.options = options;
+      fillSettings();
+    }
+  } catch {
+    // again in a moment, while the board is there, as the page shows no cards without them
+    setTimeout(() => {
+      if (live) void loadSettings();
+    }, 5000);
+  }
+  requestRender();
+}
+
+// The form as the board's settings file, which the board checks before it takes it; without the car until the setup's
+// car step has its VIN, as the setup saves a new board's prices before it. A custom plan goes under grid: plan: line
+// for line, indented, so the board's errors in it count the plan's own lines.
+function formSettings() {
+  const v = (id) => $(id).value.trim();
+  const lines = [];
+  const fixed = v("set-price") === "fixed";
+  // the currency: a fixed price's, and a market's from SMARD, which the board otherwise keeps in euros
+  const { currency, converted } = settings.options.areas[v("set-area")];
+  if (converted || (fixed && currency !== "EUR")) lines.push(`currency: ${converted ?? currency}`);
+  // the supplier's fixed price goes on top of a grid plan's fees; even at 0, it says the contract is a fixed one
+  if (fixed) lines.push(`fixed_price: ${decimal("set-fixed") || 0}`);
+  if (!fixed) {
+    lines.push("market:", `  area: ${v("set-area")}`);
+    if (Number(decimal("set-margin"))) lines.push(`  margin: ${decimal("set-margin")}`);
+    lines.push(`  vat: ${vatOf(v("set-area")) / 100}`);
+  }
+  if (v("set-topic")) lines.push(`ntfy_topic: ${v("set-topic")}`);
+  if (Number(decimal("set-warning")) > 0) lines.push(`warning_price: ${decimal("set-warning")}`);
+  if (gridPlan()) lines.push("grid:", `  plan: ${gridPlan()}`);
+  else if (customPlan) lines.push("grid:", "  plan:", ...customPlan.split("\n").map((line) => line && `    ${line}`));
+  if (v("set-vin"))
+    lines.push(
+      `tesla_battery_kwh: ${decimal("set-battery")}`,
+      `tesla_charging_kw: ${decimal("set-power")}`,
+      `tesla_vin: ${v("set-vin")}`,
+    );
+  lines.push(`timezone: ${timeZone()}`);
+  return `${lines.join("\n")}\n`;
+}
+
+// Sends a settings file. The board checks it and takes it, or answers what's wrong, which stays on the card until the
+// next try.
+async function sendSettings(file) {
+  return send("/settings", { headers: { "Content-Type": "text/plain" }, body: file }, async (response) => {
+    const answer = await response.text();
+    say(response.ok ? "" : `Not saved: ${answer}`);
+    if (response.ok) {
+      settings.open = false;
+      // The board restarts for another car, market area or currency, as it answers: the page waits for it,
+      // reconnecting soon rather than when the browser would. Else it takes them at once, and the page goes on with them.
+      if (answer.endsWith("restarts")) {
+        toast("Settings saved: the board restarts");
+        restarting = Date.now();
+        setTimeout(reconnect, 3000);
+      } else {
+        toast("Settings saved");
+        settings.text = file;
+      }
+    }
+    return response.ok;
+  });
+}
+
+// Save, in Settings: the fields' own checks first, as the browser shows them by the field, and only the shown ones.
+async function saveSettings() {
+  if (valid($("settings-card").querySelectorAll("input, select"))) await sendSettings(formSettings());
+}
+
+// --- Board link ------------------------------------------------------------
+
+let events;
+let lastEvent = 0;
+function connect() {
+  events = new EventSource("/events");
+  const seen = () => {
+    lastEvent = Date.now();
+  };
+  seen();
+  events.onopen = () => setLive(true);
+  events.onerror = () => setLive(false);
+  events.addEventListener("ping", (e) => {
+    seen();
+    // Each ping has the board's uptime: shorter than the time since the page asked for a restart, the board is back
+    // from it, and the page loads afresh.
+    if (restarting && JSON.parse(e.data).uptime * 1000 < Date.now() - restarting) {
+      events.close(); // nothing more from the board into this page, like the states that follow the ping
+      location.reload();
+    }
+  });
+  events.addEventListener("state", (e) => {
+    seen();
+    const data = JSON.parse(e.data);
+    states[data.id] = data;
+    // A release that couldn't install, or an install that never started, as on a board that had just restarted and
+    // not checked for releases yet, leaves the board as it was.
+    if (updating && data.id === E.firmware && data.state !== "INSTALLING") {
+      updating = false;
+      restarting = 0;
+      toast("The update didn't install. Try again later.");
+    }
+    // A new board takes its first settings without a restart: read them once its status moves on.
+    if (data.id === E.status && settings.text === "" && data.state !== "No settings yet") void loadSettings();
+    requestRender();
+  });
+}
+
+// The board pings every 10 s. A connection it dropped without closing (Restart, a power cycle) stays open with
+// nothing arriving, so reconnect after 30 s without an event. iOS suspends pages in the background, and the board
+// asks browsers to wait 30 s before reconnecting: reconnect at once when the page comes back.
+function reconnectIfDead() {
+  if (document.hidden || !events) return;
+  if (events.readyState === EventSource.OPEN && Date.now() - lastEvent < 30000) return;
+  reconnect();
+}
+function reconnect() {
+  setLive(false);
+  events.close();
+  connect();
+}
+document.addEventListener("visibilitychange", reconnectIfDead);
+setInterval(reconnectIfDead, 10000);
+
+// Whether the page has had the board check for a release, once, as the app opens: the board has no check of its own.
+let checked = false;
+function setLive(on) {
+  if (live === on) return;
+  live = on;
+  if (!on) delete states[E.status]; // so a new link shows only Status until it brings the board's status (alone())
+  if (on) void loadSettings(); // it catches its own errors
+  if (on && !checked) {
+    checked = true;
+    const [domain, name] = E.checkUpdate.split("/");
+    // quietly, as a custom build without release.yaml has no such button
+    fetch(`/${domain}/${encodeURIComponent(name)}/press`, { method: "POST", body: "" }).catch(() => {});
+  }
+  requestRender();
+}
+
+// POSTs to the board and hands its answer to read(); false, with a toast, if it fails. The board answers at once; a
+// restarting or absent one never does. An AbortController rather than AbortSignal.timeout(), which Safari got only in
+// 16.4.
+async function send(url, init, read) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 8000);
+  try {
+    return await read(await fetch(url, { ...init, method: "POST", signal: abort.signal }));
+  } catch (e) {
+    toast(`Didn't work (${e.name === "AbortError" ? "no answer" : e.message}). Try again.`);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function post(entity, action, param) {
+  const [domain, name] = entity.split("/");
+  const query = param == null ? "" : `?value=${encodeURIComponent(param)}`;
+  return send(`/${domain}/${encodeURIComponent(name)}/${action}${query}`, { body: "" }, (response) => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return true;
+  });
+}
+
+// One press at a time: the pressed button stays off until its requests settle, so a second tap can't repeat them,
+// and renderSchedule() keeps Create schedule off meanwhile. A render follows, so handlers needn't ask for one.
+let busy = false;
+function press(button, handler) {
+  button.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    try {
+      await handler();
+    } finally {
+      busy = false;
+      button.disabled = false;
+      requestRender();
+    }
+  });
+}
+
+let toastTimer;
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.textContent = ""), 2800);
+}
+
+// --- Time and text ---------------------------------------------------------
+
+const pad = (n) => String(n).padStart(2, "0");
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+const midnight = (ms) => new Date(ms).setHours(0, 0, 0, 0);
+// "Thu 07:00": a time with its day, today's too, by request.
+const dayTime = (ms) => `${new Date(ms).toLocaleDateString("en", { weekday: "short" })} ${hhmm(ms)}`;
+
+// The next time the clock shows "HH:MM": today if it's still ahead, else tomorrow.
+function nextAt(time) {
+  const [h, m] = time.split(":").map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  if (d > Date.now()) return d.getTime();
+  d.setDate(d.getDate() + 1);
+  d.setHours(h, m, 0, 0); // again, as moving across a summer-time change can shift the clock time
+  return d.getTime();
+}
+
+// The board's local "YYYY-MM-DD HH:MM:SS" (datetime entity) from and to a timestamp.
+function parseBoardTime(local) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(local);
+  if (!m) return null;
+  const [, y, mo, d, h, min] = m.map(Number);
+  return new Date(y, mo - 1, d, h, min).getTime();
+}
+function boardTime(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm(ms)}:00`;
+}
+
+function duration(seconds) {
+  if (seconds == null || seconds <= 0) return "-";
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days) return `${days} d ${hours % 24} h`;
+  if (hours) return `${hours} h ${minutes % 60} min`;
+  return `${minutes} min`;
+}
+
+// --- QR code ---------------------------------------------------------------
+
+// A short text, like the page's address, as a QR code in SVG, black on white with its quiet zone: version 3, 29
+// modules a side, error correction M, the text's bytes, 42 at most, and the mask that scores best (ISO/IEC 18004).
+function qrCode(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > 42) return "";
+  const size = 29;
+  // 44 data codewords: byte mode, the length, the bytes and a terminator, then padding
+  const bits = [];
+  const put = (value, length) => {
+    for (let i = length - 1; i >= 0; i--) bits.push((value >> i) & 1);
+  };
+  put(4, 4);
+  put(bytes.length, 8);
+  for (const byte of bytes) put(byte, 8);
+  put(0, Math.min(4, 352 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const codewords = [];
+  for (let i = 0; i < bits.length; i += 8) codewords.push(Number.parseInt(bits.slice(i, i + 8).join(""), 2));
+  for (let pad = 0xec; codewords.length < 44; pad ^= 0xec ^ 0x11) codewords.push(pad);
+  // and 26 Reed-Solomon ones over GF(256)
+  const exp = [];
+  const log = [];
+  for (let i = 0, x = 1; i < 255; i++, x = x & 0x80 ? (x << 1) ^ 0x11d : x << 1) [exp[i], log[x]] = [x, i];
+  const mul = (a, b) => (a && b ? exp[(log[a] + log[b]) % 255] : 0);
+  let divisor = [1];
+  for (let i = 0; i < 26; i++) divisor = [...divisor, 0].map((c, j) => c ^ mul(divisor[j - 1] ?? 0, exp[i]));
+  const ecc = new Array(26).fill(0);
+  for (const byte of codewords) {
+    const factor = byte ^ ecc.shift();
+    ecc.push(0);
+    for (let i = 0; i < 26; i++) ecc[i] ^= mul(divisor[i + 1], factor);
+  }
+  codewords.push(...ecc);
+  // the fixed patterns: the finders with their light borders, the alignment pattern, the timing lines, the dark
+  // module, and the places of the format's two copies
+  const modules = [...Array(size)].map(() => new Array(size).fill(false));
+  const fixed = [...Array(size)].map(() => new Array(size).fill(false));
+  const set = (r, c, dark) => {
+    modules[r][c] = dark;
+    fixed[r][c] = true;
+  };
+  for (const [top, left] of [
+    [0, 0],
+    [0, size - 7],
+    [size - 7, 0],
+  ])
+    for (let r = -1; r <= 7; r++)
+      for (let c = -1; c <= 7; c++) {
+        const ring = Math.max(Math.abs(r - 3), Math.abs(c - 3));
+        if (top + r >= 0 && top + r < size && left + c >= 0 && left + c < size)
+          set(top + r, left + c, ring !== 2 && ring !== 4);
+      }
+  for (let r = -2; r <= 2; r++)
+    for (let c = -2; c <= 2; c++) set(22 + r, 22 + c, Math.max(Math.abs(r), Math.abs(c)) !== 1);
+  for (let i = 8; i < size - 8; i++) {
+    set(6, i, i % 2 === 0);
+    set(i, 6, i % 2 === 0);
+  }
+  set(size - 8, 8, true);
+  const format = [
+    [...[0, 1, 2, 3, 4, 5, 7, 8].map((r) => [r, 8]), ...[7, 5, 4, 3, 2, 1, 0].map((c) => [8, c])],
+    [...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [8, size - 1 - i]), ...[6, 5, 4, 3, 2, 1, 0].map((i) => [size - 1 - i, 8])],
+  ];
+  for (const [r, c] of format.flat()) fixed[r][c] = true;
+  // the codewords' bits, two columns at a time from the right, up and down in turn, round the fixed patterns
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2)
+    for (let vert = 0; vert < size; vert++)
+      for (const c of right <= 6 ? [right - 1, right - 2] : [right, right - 1]) {
+        const r = (right <= 6 ? right : right + 1) & 2 ? vert : size - 1 - vert;
+        if (fixed[r][c] || i >= codewords.length * 8) continue;
+        modules[r][c] = ((codewords[i >> 3] >> (7 - (i & 7))) & 1) === 1;
+        i++;
+      }
+  // each mask with its format bits, scored by runs, blocks, finder-like patterns and the share of dark modules
+  const masks = [
+    (r, c) => (r + c) % 2 === 0,
+    (r) => r % 2 === 0,
+    (_, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
+    (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
+  ];
+  let best = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const [mask, flips] of masks.entries()) {
+    const grid = modules.map((row, r) => row.map((dark, c) => (fixed[r][c] ? dark : dark !== flips(r, c))));
+    let rem = mask; // error correction M is 00
+    for (let j = 0; j < 10; j++) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
+    const word = ((mask << 10) | rem) ^ 0x5412;
+    for (const copy of format) for (const [j, [r, c]] of copy.entries()) grid[r][c] = ((word >> j) & 1) === 1;
+    const lines = [...grid, ...grid.map((_, c) => grid.map((row) => row[c]))].map((line) => line.map(Number).join(""));
+    let score = 0;
+    for (const line of lines) {
+      for (const run of line.match(/0{5,}|1{5,}/g) ?? []) score += run.length - 2;
+      score += 40 * (line.match(/(?=10111010000|00001011101)/g) ?? []).length;
+    }
+    for (let r = 0; r < size - 1; r++)
+      for (let c = 0; c < size - 1; c++) {
+        const dark = grid[r][c] + grid[r][c + 1] + grid[r + 1][c] + grid[r + 1][c + 1];
+        if (dark === 0 || dark === 4) score += 3;
+      }
+    score += 10 * Math.floor(Math.abs((grid.flat().filter(Boolean).length * 20) / (size * size) - 10));
+    if (score < bestScore) [best, bestScore] = [grid, score];
+  }
+  const path = best.flatMap((row, r) => row.map((dark, c) => (dark ? `M${c + 4} ${r + 4}h1v1h-1z` : ""))).join("");
+  return `<svg viewBox="0 0 ${size + 8} ${size + 8}" role="img" aria-label="QR code" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${size + 8}v${size + 8}H0z"/><path fill="#000" d="${path}"/></svg>`;
+}
+
+// --- Start -----------------------------------------------------------------
+
+function bind() {
+  // the QR code's link opens the setup on the phone at the car's step, past the steps the computer did
+  $("qr").innerHTML = qrCode(`${location.origin}/#car`);
+  $("address").textContent = location.origin;
+  $("limit-select").addEventListener("change", (e) => (draft.limit = Number(e.target.value)));
+  $("ready-select").addEventListener("change", (e) => (draft.deadline = Number(e.target.value)));
+  press($("create-schedule"), createSchedule);
+  press($("charge-now"), chargeNow);
+  press($("delete-schedule"), () => stopCharging("Schedule deleted"));
+  press($("stop-charging"), () => stopCharging("Charging stopped"));
+  press($("reset-savings"), async () => {
+    if (!confirm("Reset the savings? They start again from zero today.")) return;
+    if (await post(E.resetSavings, "press")) toast("Savings reset");
+  });
+  // The VIN field takes only what a VIN can hold, as it's typed or pasted: capitals and digits, I, O and Q as the 1
+  // and 0 they're taken for, as no VIN has them, and no more than 17. The caret stays where it was.
+  $("set-vin").addEventListener("input", (e) => {
+    const field = e.target;
+    keepOnly(field, (text) =>
+      text
+        .toUpperCase()
+        .replace(/[IOQ]/g, (c) => (c === "I" ? "1" : "0"))
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 17),
+    );
+    // the setup's guess of the battery, from the car's model, while the size is no one's own
+    if (!batteryTyped && field.value.length === 17) $("set-battery").value = batteryOf(field.value);
+  });
+  // the topic's field takes only what a topic can hold, as the VIN's does: letters, digits, - and _, at most 64
+  $("set-topic").addEventListener("input", (e) =>
+    keepOnly(e.target, (text) => text.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)),
+  );
+  $("set-battery").addEventListener("input", () => (batteryTyped = true));
+  for (const id of ["set-margin", "set-fixed", "set-warning", "set-battery", "set-power"])
+    $(id).addEventListener("input", (e) => checkRange(e.target));
+  for (const button of document.querySelectorAll(".info[data-hint]"))
+    button.addEventListener("click", (e) => {
+      e.preventDefault();
+      button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+      requestRender();
+    });
+  // another country's plans, with its only one chosen
+  $("set-area").addEventListener("change", () => {
+    fillPlans();
+    requestRender();
+  });
+  $("set-price").addEventListener("change", requestRender);
+  $("set-unlisted").addEventListener("change", (e) => {
+    $("set-plan").value = e.target.checked ? "none" : "";
+    requestRender();
+  });
+  // Reset custom plan: back to the country's plans, to choose one or upload another
+  $("reset-plan").addEventListener("click", () => {
+    customPlan = "";
+    fillPlans();
+    requestRender();
+  });
+  // Upload custom plan: a custom plan, in the plans' format. The board takes 4 kB of settings, the plan included, and
+  // says only that the file is too long: too long a plan is turned away here at once, and the one before stays.
+  $("upload-plan").addEventListener("click", () => $("plan-file").click());
+  $("plan-file").addEventListener("change", async (e) => {
+    const [file] = e.target.files;
+    e.target.value = ""; // so the same file can go again
+    if (!file) return;
+    const before = customPlan;
+    customPlan = (await file.text()).replace(/\r\n?/g, "\n").trimEnd();
+    const long = new TextEncoder().encode(formSettings()).length > 4096;
+    if (long) customPlan = before;
+    const problem =
+      "This plan is too long: with your settings, the board takes up to 4 kB. Leave out its comments and try again.";
+    say(long ? problem : "");
+    requestRender();
+  });
+  // The topic's button: a new long random ntfy topic at each press, copied to paste in the ntfy app on the same phone.
+  // The page is plain HTTP, without the clipboard API, so it copies the field's selected text. 32 letters and digits,
+  // so each byte picks one evenly: 20 of them make 100 random bits.
+  $("topic").addEventListener("click", () => {
+    const field = $("set-topic");
+    const letters = "abcdefghijklmnopqrstuvwxyz234567";
+    const random = crypto.getRandomValues(new Uint8Array(20));
+    field.value = `tesla-${[...random].map((byte) => letters[byte & 31]).join("")}`;
+    field.select();
+    field.setSelectionRange(0, field.value.length);
+    const copied = document.execCommand("copy");
+    field.blur();
+    toast(copied ? "New topic copied: paste it in the ntfy app" : "New topic: copy it, then paste it in the ntfy app");
+  });
+  press($("save-settings"), saveSettings);
+  // Send test message, under Save: one to the field's topic, saved or not, from here straight to ntfy, as the board's
+  // messages look, so the app can be checked before saving
+  press($("test-topic"), async () => {
+    const topic = $("set-topic");
+    if (!topic.value.trim()) {
+      toast("Make or type a topic first");
+      return;
+    }
+    if (!topic.reportValidity()) return;
+    const body = JSON.stringify({
+      topic: topic.value.trim(),
+      title: "Test message",
+      message: "Phone messages from the board come here.",
+      tags: ["electric_plug"],
+      click: location.origin,
+    });
+    await send("https://ntfy.sh", { body }, async (response) => {
+      toast(response.ok ? "Test message sent" : `ntfy didn't take it (HTTP ${response.status})`);
+      return response.ok;
+    });
+  });
+  // Create key in the key's step, and Try again: the board asks the car to add its key, which the key card confirms
+  press($("pair-now"), async () => {
+    if (!(await post(E.pair, "press"))) return;
+    setup.asked = Date.now();
+    setTimeout(requestRender, KEY_CARD_MS); // then Try again
+  });
+  $("key-card").addEventListener("change", requestRender);
+  // OK, after the setup's word that it's done
+  $("done").addEventListener("click", () => {
+    setup.step = 0;
+    requestRender();
+  });
+  // Continue here, under the QR code, for whoever goes on on the computer
+  $("here").addEventListener("click", () => {
+    setup.step += 1;
+    requestRender();
+  });
+  for (const button of $("setup-card").querySelectorAll(".save")) press(button, nextStep);
+  // Update: the board downloads the release, then restarts with it.
+  press($("update"), async () => {
+    if (await post(E.firmware, "install")) {
+      updating = true;
+      restarting = Date.now();
+    }
+  });
+  // Later, on Update available: until the page loads afresh
+  $("later").addEventListener("click", () => {
+    later = true;
+    requestRender();
+  });
+  // Pair key, in Settings, for a key the car lost or never got: what to do in the car first, as the key card confirms it
+  press($("pair-key"), async () => {
+    const steps =
+      "Sit in the car with your Tesla key card. After OK, tap the card on the console and confirm on the car's screen.";
+    if (!confirm(steps)) return;
+    if (await post(E.pair, "press")) toast("Tap your key card on the console");
+  });
+  // Restart board, in Settings: the page waits for the board, reconnecting soon rather than when the browser would.
+  press($("restart"), async () => {
+    if (!confirm("Restart the board?")) return;
+    if (await post(E.restart, "press")) {
+      restarting = Date.now();
+      setTimeout(reconnect, 3000);
+    }
+  });
+  // Restart setup, in Settings: the board forgets its settings, key and Ready by, keeps its Wi-Fi and the savings,
+  // and restarts into the setup, which the page then shows. It waits for the board as for Restart board.
+  press($("restart-setup"), async () => {
+    const what =
+      "Restart the setup? The board forgets its settings, its key and Ready by, and keeps its Wi-Fi and the savings.";
+    if (!confirm(what)) return;
+    if (await post(E.restartSetup, "press")) {
+      restarting = Date.now();
+      setTimeout(reconnect, 3000);
+    }
+  });
+  // Settings: its title opens or folds it, and Cancel folds it, each back to the board's settings
+  const fold = (open) => {
+    fillSettings();
+    settings.open = open;
+    render(); // now, to bring the card into view
+    if (open) $("settings-card").scrollIntoView({ behavior: "smooth" });
+  };
+  $("settings-card")
+    .querySelector(".title")
+    .addEventListener("click", () => fold(!settings.open));
+  $("cancel-settings").addEventListener("click", () => fold(false));
+}
+
+// The header's logo on its blue, as the page's icon in a browser tab and on a home screen, by request: a PNG drawn from
+// it, as an iPhone's home screen takes no SVG, in place of ESPHome's empty icon.
+async function addIcon() {
+  const blue = "#009ac7";
+  const logo = new Image();
+  logo.src = `data:image/svg+xml,${encodeURIComponent(
+    LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" ').replaceAll(
+      "currentColor",
+      blue,
+    ),
+  )}`;
+  await logo.decode();
+  const canvas = Object.assign(document.createElement("canvas"), { width: 180, height: 180 });
+  const draw = canvas.getContext("2d");
+  draw.fillStyle = blue;
+  draw.fillRect(0, 0, 180, 180);
+  draw.drawImage(logo, 33, 33, 116, 116);
+  const icon = canvas.toDataURL();
+  document.querySelector('link[rel="icon"]')?.remove();
+  document.head.insertAdjacentHTML(
+    "beforeend",
+    `<link rel="icon" href="${icon}"><link rel="apple-touch-icon" href="${icon}">`,
+  );
+}
+
+// Last, so every declaration above is initialised before the page starts. The title first: until there's one, js_url
+// in device.yaml loads the page again, as when Safari never ran this script. ESPHome's page at ?full sets its own.
+document.title = "ESPHome Tesla BLE Scheduler";
+if (new URLSearchParams(location.search).has("full")) {
+  document.querySelector('link[href="/0.css"]')?.remove();
+  const script = document.createElement("script");
+  script.src = "https://oi.esphome.io/v2/www.js";
+  document.body.append(script);
+} else {
+  document.body.classList.add("loading"); // before the first paint
+  document.body.insertAdjacentHTML("afterbegin", PAGE);
+  // The page at its own size, like an app, by request, while ESPHome's at ?full zooms as usual: no zooming in or out,
+  // which Safari on an iPhone allows despite user-scalable=no, so a pinch is stopped there too.
+  document.querySelector('meta[name="viewport"]').content += ", maximum-scale=1, user-scalable=no";
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  bind();
+  connect();
+  void addIcon();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tesla Scheduler P1: wat deze repo aan de pagina van de scheduler toevoegt. De workflow plakt dit na web_ui.js van de
+// scheduler (zie .github/workflows/release.yml), dus het draait in de browser van de telefoon, niet op het bordje.
+//
+// - Nederlandse teksten: vertaalt de Engelse teksten van de scheduler terwijl de pagina ze tekent.
+// - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
+// - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
+// - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
+// - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
+// - Demo (web/demo.js): een knop in de setup en in Instellingen.
+// - Instellingen: Afrekening per kwartier of per uur, Opslaan naast Annuleren, Setup opnieuw starten apart.
+// ---------------------------------------------------------------------------------------------------------------------
+(() => {
+  const REPO = "https://github.com/cgilis/tesla-charge";
+  const $id = (id) => document.getElementById(id);
+  const ent = (domain, name) => `/${domain}/${encodeURIComponent(name)}`;
+  const PIEK = ent("number", "Max piek");
+  const AFNAME = ent("sensor", "Huis afname");
+  const IP = ent("text", "HomeWizard IP");
+  const ZOEK = ent("button", "Zoek HomeWizard");
+  const PER_UUR = ent("switch", "Afrekening per uur");
+  const UURPRIJZEN = ent("text_sensor", "Uurprijzen");
+  const VENSTERS = ent("text_sensor", "Charge windows");
+  const BATTERIJ = ent("switch", "Batterij vasthouden");
+  const SOLIS = ent("text_sensor", "Solis");
+  const LAADPAUZE = ent("text_sensor", "Laadpauze");
+  const PAUZE_STOPPEN = ent("button", "Laadpauze stoppen");
+  const get = (url) => fetch(url).then((r) => r.json());
+  const post = (url) =>
+    fetch(url, { method: "POST", body: "" }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+    });
+  const komma = (n, d) => n.toFixed(d).replace(".", ",");
+
+  // --- Vertaling -------------------------------------------------------------------------------------------------
+  const WOORDEN = {
+    "Update available": "Update beschikbaar",
+    Update: "Bijwerken",
+    Later: "Later",
+    "what's new": "wat is er nieuw",
+    "is out, and the board runs": "is uit, en het bordje draait",
+    ". The board downloads it and restarts, in about a minute.":
+      ". Het bordje downloadt ze en herstart, in ongeveer een minuut.",
+    Release: "Versie",
+    "Connecting …": "Verbinden …",
+    "No grid plan selected": "Geen netbeheerder gekozen",
+    "You can select one in Settings, below.": "Kies er een bij Instellingen.",
+    "Above warning price": "Boven de waarschuwingsprijs",
+    "The car still charges: Delete schedule, below, stops it.":
+      "De auto laadt toch: Planning verwijderen, hieronder, stopt dat.",
+    Schedule: "Planning",
+    "Charge limit": "Laadlimiet",
+    "Ready by": "Klaar om",
+    "Create schedule": "Planning maken",
+    "Start charging now": "Nu laden",
+    "Delete schedule": "Planning verwijderen",
+    "Stop charging": "Laden stoppen",
+    Savings: "Besparing",
+    "Last 30 days": "Laatste 30 dagen",
+    "Last 12 months": "Laatste 12 maanden",
+    "Reset savings": "Besparing op nul zetten",
+    Setup: "Instellen",
+    "Setup: prices": "Prijzen",
+    "Setup: your car": "Je auto",
+    "Setup: charging key": "Laadsleutel",
+    Choose: "Kies",
+    "Not listed": "Staat er niet bij",
+    "Looking for the car …": "Auto zoeken …",
+    "Waiting for the car …": "Wachten op de auto …",
+    "Try again": "Opnieuw proberen",
+    "Create key": "Sleutel aanmaken",
+    "17 letters and digits": "17 letters en cijfers",
+    "QR code": "QR-code",
+    "About the country or area": "Over het land of de zone",
+    "About the grid plan": "Over de netbeheerder",
+    "About the contract type": "Over het soort contract",
+    "About the supplier's margin": "Over de marge van de leverancier",
+    "About the supplier's part": "Over de prijs van de leverancier",
+    "About the VIN": "Over het VIN",
+    "About the battery": "Over de batterij",
+    "About the charging power": "Over het laadvermogen",
+    "About phone messages": "Over meldingen op je telefoon",
+    "About the warning price": "Over de waarschuwingsprijs",
+    "If your plan is a standard one that other customers have too,":
+      "Is je tariefplan een standaardplan dat andere klanten ook hebben,",
+    "ask for it": "vraag het aan",
+    "add it yourself": "voeg het zelf toe",
+    ", and choose it here once a release brings it. If not, create a custom plan in":
+      ", en kies het hier zodra een nieuwe versie het meebrengt. Zo niet, maak dan een eigen plan in",
+    "the plans' format": "het formaat van de plannen",
+    "and upload it below, now or later.": "en laad het hieronder op, nu of later.",
+    "No grid plans here yet. If your plan is a standard one that other customers have too,":
+      "Hier nog geen netbeheerders. Is je tariefplan een standaardplan dat andere klanten ook hebben,",
+    Austria: "Oostenrijk", Belgium: "België", Bulgaria: "Bulgarije", Croatia: "Kroatië", Czechia: "Tsjechië",
+    Estonia: "Estland", Finland: "Finland", France: "Frankrijk", Germany: "Duitsland", Hungary: "Hongarije",
+    Ireland: "Ierland", "Italy (north)": "Italië (noord)", Latvia: "Letland", Lithuania: "Litouwen",
+    Luxembourg: "Luxemburg", Netherlands: "Nederland", Poland: "Polen", Portugal: "Portugal",
+    Romania: "Roemenië", Slovakia: "Slowakije", Slovenia: "Slovenië", Spain: "Spanje", Switzerland: "Zwitserland",
+    "Country / Area": "Land / zone",
+    "Grid plan": "Netbeheerder",
+    "My plan isn't listed": "Mijn netbeheerder staat er niet bij",
+    "No grid plans here yet.": "Hier nog geen netbeheerders.",
+    "Upload custom plan": "Eigen tariefplan opladen",
+    "Reset custom plan": "Eigen tariefplan wissen",
+    "Contract type": "Soort contract",
+    "Dynamic (spot, exchange)": "Dynamisch (beursprijs)",
+    "Fixed (or a monthly average)": "Vast (of maandgemiddelde)",
+    "Supplier's margin": "Marge leverancier",
+    "Supplier's part": "Deel leverancier",
+    Continue: "Verder",
+    "Continue here": "Hier verdergaan",
+    "Or open": "Of open",
+    "on your phone.": "op je telefoon.",
+    VIN: "VIN",
+    "Battery (kWh)": "Batterij (kWh)",
+    "Charging power (kW)": "Laadvermogen (kW)",
+    "I am in the car with my Tesla key card": "Ik zit in de auto met mijn Tesla-sleutelkaart",
+    "Tap your key card on the console": "Tik met je sleutelkaart op de middenconsole",
+    ", then confirm on the car's screen.": " en bevestig op het scherm van de auto.",
+    "Create key": "Sleutel maken",
+    OK: "OK",
+    Settings: "Instellingen",
+    "Ntfy topic": "Ntfy-onderwerp",
+    "Warning price": "Waarschuwingsprijs",
+    Uptime: "Actief sinds",
+    Version: "Versie",
+    Save: "Opslaan",
+    "Send test message": "Testmelding sturen",
+    "Pair key": "Sleutel opnieuw koppelen",
+    "Restart board": "Bordje herstarten",
+    "Restart setup": "Setup opnieuw starten",
+    Cancel: "Annuleren",
+    none: "geen",
+    or: "of",
+    // de status, van het bordje
+    "Starting up": "Opstarten",
+    "Waiting for car": "Wacht op de auto",
+    "Checking the car": "Auto nakijken",
+    "Not paired": "Niet gekoppeld",
+    "Reading battery": "Batterij uitlezen",
+    "Getting prices": "Prijzen ophalen",
+    Unplugged: "Niet aangesloten",
+    "Charging now": "Laadt nu",
+    "No schedule": "Geen planning",
+    "Charging (battery unknown)": "Laadt (batterij onbekend)",
+    "Charging (no prices)": "Laadt (geen prijzen)",
+    Charging: "Laadt",
+    Charged: "Opgeladen",
+    "Charger has no power": "Laadpaal heeft geen stroom",
+    "Can't start charging": "Kan niet beginnen laden",
+    Starting: "Begint te laden",
+    "Waiting for prices": "Wacht op prijzen",
+    Waiting: "Wacht",
+    // meldingen onderaan
+    "Charging now until you unplug": "Laadt nu tot je de stekker uittrekt",
+    "Make or type a topic first": "Maak of typ eerst een onderwerp",
+    "Schedule deleted": "Planning verwijderd",
+    "Charging stopped": "Laden gestopt",
+    "Savings reset": "Besparing op nul gezet",
+    "Settings saved": "Instellingen opgeslagen",
+    "Settings saved: the board restarts": "Instellingen opgeslagen: het bordje herstart",
+    "The update didn't install. Try again later.": "De update is niet gelukt. Probeer later opnieuw.",
+    "Test message sent": "Testmelding verstuurd",
+    "New topic copied: paste it in the ntfy app": "Nieuw onderwerp gekopieerd: plak het in de ntfy-app",
+    "New topic: copy it, then paste it in the ntfy app": "Nieuw onderwerp: kopieer het en plak het in de ntfy-app",
+    // uitleg achter de vraagtekens
+    "Phone messages come through the ntfy app. The button in the field makes a new topic and copies it: subscribe to it in the app by pasting it, and press Save. Anyone who knows the topic can read the messages.":
+      "Meldingen op je telefoon komen via de ntfy-app. De knop in het veld maakt een nieuw onderwerp en kopieert het: abonneer je erop in de app door het te plakken, en druk op Opslaan. Wie het onderwerp kent, kan de meldingen lezen.",
+    "A schedule that would average this much or more per kWh, with the grid fees, brings a warning here and in its phone message. The car still charges, unless you delete the schedule. Empty for no warning.":
+      "Kost een planning gemiddeld zoveel of meer per kWh, met de nettarieven erbij, dan krijg je hier en op je telefoon een waarschuwing. De auto laadt toch, tenzij je de planning verwijdert. Leeg: geen waarschuwing.",
+    "The battery's usable size tells the board how much to charge. A new board guesses it from the car's model: about 60 kWh for a standard range Model 3 or Y, 75 to 79 for a Long Range, 95 to 100 for a Model S or X.":
+      "De bruikbare grootte van de batterij zegt het bordje hoeveel het moet laden. Een nieuw bordje schat ze op basis van het model: ongeveer 60 kWh voor een Model 3 of Y Standard Range, 75 tot 79 voor een Long Range, 95 tot 100 voor een Model S of X.",
+    "The board needs your car's VIN to find it over Bluetooth and talk to it. It's on the car's screen under Controls → Software, and at the bottom of the Tesla app's home screen. It stays on the board.":
+      "Het bordje heeft het VIN van je auto nodig om hem via Bluetooth te vinden. Je vindt het op het scherm van de auto onder Bediening → Software, en onderaan het startscherm van de Tesla-app. Het blijft op het bordje.",
+    "What the Tesla app shows while the car charges at home, like 11 kW on three phases or 7.4 kW on one. With the battery's size, it tells the board how long charging takes.":
+      "Wat de Tesla-app toont terwijl de auto thuis laadt, zoals 11 kW op drie fasen of 7,4 kW op één. Samen met de batterij weet het bordje zo hoe lang laden duurt.",
+    "What your contract with the supplier says: Dynamic if its price follows the exchange or spot price by the hour, Fixed for a fixed price or one set by the month's average.":
+      "Wat je contract met de leverancier zegt: Dynamisch als de prijs de beursprijs volgt, Vast voor een vaste prijs of een maandgemiddelde.",
+    "What your supplier adds per kWh on top of the exchange price, as your contract says. It doesn't change when the car charges, only the costs the page shows.":
+      "Wat je leverancier per kWh bovenop de beursprijs rekent, zoals in je contract staat. Het verandert niet wanneer de auto laadt, alleen de kosten die de pagina toont.",
+    "Your supplier's own price per kWh, without the grid fees, as on its line of the bill. It doesn't change when the car charges, only the costs the page shows.":
+      "De eigen prijs per kWh van je leverancier, zonder nettarieven, zoals op zijn lijn van de factuur. Het verandert niet wanneer de auto laadt, alleen de kosten die de pagina toont.",
+    "Where you buy electricity: your country, or in Sweden, Norway and Denmark your price area, which your contract names. It sets the market prices, the VAT, the time zone and the grid plans to choose from.":
+      "Waar je stroom koopt: je land, of in Zweden, Noorwegen en Denemarken je prijszone uit je contract. Dat bepaalt de marktprijzen, de btw, de tijdzone en de netbeheerders om uit te kiezen.",
+    "Your grid operator's plan, the part of your bill for bringing the electricity, which your bill names: a plan, a package or a tariff group. Its hours make some times cheaper, and the board charges when the grid fee and the supplier's price together cost the least.":
+      "Het tariefplan van je netbeheerder, het deel van je factuur voor het transport van de stroom. Daardoor zijn sommige uren goedkoper, en het bordje laadt wanneer nettarief en leveranciersprijs samen het minst kosten.",
+    "The next steps are easier in the car. Scan this code with your phone, unplug the board from the computer, and plug it into a phone charger in the garage, or wherever the car charges. Then sit in the car with":
+      "De volgende stappen gaan makkelijker in de auto. Scan deze code met je telefoon, trek het bordje uit de computer en steek het in een telefoonlader in de garage, of waar de auto laadt. Ga dan in de auto zitten met",
+    "your Tesla key card": "je Tesla-sleutelkaart",
+    "The board adds its own key to the car, like a phone key. It can only charge: it":
+      "Het bordje voegt een eigen sleutel toe aan de auto, zoals een telefoonsleutel. Het kan alleen laden: het",
+    "can't unlock or drive the car": "kan de auto niet openen of besturen",
+    "The setup is done: the board charges when it's cheapest. To open this page like an app, add it to your home screen: on an iPhone, Share → Add to Home Screen; on Android, the browser's menu → Add to Home screen.":
+      "De setup is klaar: het bordje laadt wanneer het het goedkoopst is. Om deze pagina als app te openen, zet je ze op je beginscherm: op een iPhone via Deel → Zet op beginscherm, op Android via het menu van de browser → Toevoegen aan startscherm.",
+  };
+  const DAGEN = { Mon: "ma", Tue: "di", Wed: "wo", Thu: "do", Fri: "vr", Sat: "za", Sun: "zo" };
+  const DAGEN_LANG = {
+    Monday: "maandag", Tuesday: "dinsdag", Wednesday: "woensdag", Thursday: "donderdag",
+    Friday: "vrijdag", Saturday: "zaterdag", Sunday: "zondag", Today: "vandaag", Tomorrow: "morgen",
+  };
+  const dagen = (s) =>
+    s.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow)\b/g, (d) => DAGEN_LANG[d])
+      .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
+  const geld = (s) =>
+    s.replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+  const eenheid = (e) =>
+    e.replace("EUR with VAT per kWh", "€ incl. btw per kWh").replace(", without grid fees", ", zonder nettarieven");
+  const PATRONEN = [
+    [/^Supplier's margin \((.+)\)$/, (m) => `Marge leverancier (${eenheid(m[1])})`],
+    [/^Supplier's part \((.+)\)$/, (m) => `Prijs leverancier (${eenheid(m[1])})`],
+    [/^Warning price \((.+)\)$/, (m) => `Waarschuwingsprijs (${eenheid(m[1])})`],
+    [/^From (\S+) to (\S+) (EUR.+)$/, (m) => `Van ${m[1].replace(".", ",")} tot ${m[2].replace(".", ",")} ${eenheid(m[3])}`],
+    [/^A VIN has 17 letters and digits, and this one has (\d+)\.$/, (m) => `Een VIN heeft 17 letters en cijfers, dit heeft er ${m[1]}.`],
+    [/^(Denmark|Norway|Sweden), (\w+)$/, (m) => `${{ Denmark: "Denemarken", Norway: "Noorwegen", Sweden: "Zweden" }[m[1]]}, ${m[2]}`],
+    [/^(.+), digital meter$/, (m) => `${m[1]}, digitale meter`],
+    [/^(.+), (one|two|three) rates?$/, (m) => `${m[1]}, ${{ one: "één tarief", two: "twee tarieven", three: "drie tarieven" }[m[2]]}`],
+    [/^(.+?) ·\s([\d.]+)\skW$/, (m) => `${WOORDEN[m[1]] ?? m[1]} ·\u00a0${m[2].replace(".", ",")}\u00a0kW`],
+    [/^Charges at (.+)$/, (m) => `Laadt om ${dagen(m[1])}`],
+    [/^Schedule: (\d+)% by (.+)$/, (m) => `Planning: ${m[1]}% tegen ${dagen(m[2])}`],
+    [/^Didn't work \(no answer\)\. Try again\.$/, () => "Lukte niet (geen antwoord). Probeer opnieuw."],
+    [/^Didn't work \((.+)\)\. Try again\.$/, (m) => `Lukte niet (${m[1]}). Probeer opnieuw.`],
+    [/^ntfy didn't take it \(HTTP (\d+)\)$/, (m) => `ntfy weigerde het (HTTP ${m[1]})`],
+    [
+      /^Compared with the day's average price: (\d+) kWh for (.+?) in the last (30 days|12 months)\. Compared with charging at once on plug-in: (.+?) saved\.$/,
+      (m) =>
+        `Tegenover de gemiddelde dagprijs: ${m[1]} kWh voor ${geld(m[2])} in de laatste ${m[3] === "30 days" ? "30 dagen" : "12 maanden"}. ` +
+        `Tegenover meteen laden bij het insteken: ${geld(m[4])} bespaard.`,
+    ],
+  ];
+  function vertaal(tekst) {
+    const kern = tekst.trim();
+    if (!kern) return tekst;
+    let uit = WOORDEN[kern];
+    if (uit === undefined)
+      for (const [re, f] of PATRONEN) {
+        const m = kern.match(re);
+        if (m) {
+          uit = f(m);
+          break;
+        }
+      }
+    if (uit === undefined) uit = geld(dagen(kern));
+    return uit === kern ? tekst : tekst.replace(kern, uit);
+  }
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery";
+  function vertaalKnoop(n) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const p = n.parentElement;
+      if (!p || p.closest("script, style, textarea") || p.closest(EIGEN)) return;
+      const t = vertaal(n.nodeValue);
+      if (t !== n.nodeValue) n.nodeValue = t;
+      return;
+    }
+    if (n.nodeType !== Node.ELEMENT_NODE || n.closest(EIGEN)) return;
+    for (const attr of ["placeholder", "aria-label", "title"]) {
+      const v = n.getAttribute(attr);
+      if (v) {
+        const t = vertaal(v);
+        if (t !== v) n.setAttribute(attr, t);
+      }
+    }
+    for (const c of n.childNodes) vertaalKnoop(c);
+  }
+
+  // --- Opbouw, zodra de pagina van de scheduler er staat -------------------------------------------------------
+  const ICOON =
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>';
+
+  const STEKKER_SVG = (px) =>
+    `<svg width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="#a86e12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v4M15 2v4"></path><path d="M7 6h10v4a5 5 0 0 1-10 0z"></path><path d="M12 15v2a3 3 0 0 0 3 3h3"></path></svg>`;
+
+  function bouw() {
+    const settings = $id("settings-card");
+    const bar = document.querySelector("header.bar");
+    if (!settings || !bar || $id("p1-card")) return false;
+    document.documentElement.lang = "nl";
+
+    // Kop: tandwiel naar Instellingen
+    const knop = document.createElement("button");
+    knop.id = "p1-settings-btn";
+    knop.type = "button";
+    knop.setAttribute("aria-label", "Instellingen");
+    knop.innerHTML = ICOON;
+    knop.addEventListener("click", () => {
+      if (!settings.classList.contains("open")) settings.querySelector(".title").click();
+      else settings.scrollIntoView({ behavior: "smooth" });
+    });
+    bar.appendChild(knop);
+    // Ons logo linksboven: de stekker in amber, met de naam. Het logo van de scheduler verdwijnt (CSS).
+    const merk = document.createElement("div");
+    merk.id = "p1-brand";
+    merk.innerHTML = `<span>${STEKKER_SVG(18)}</span><b>Tesla Charge</b>`;
+    bar.prepend(merk);
+    // Tijdens de setup toont de scheduler geen Instellingen: dan ook geen knop die niets doet.
+    const toonKnop = () => {
+      knop.hidden = settings.hidden || getComputedStyle(settings).display === "none";
+    };
+    new MutationObserver(toonKnop).observe(settings, { attributes: true, attributeFilter: ["hidden", "class", "style"] });
+    toonKnop();
+
+    // Titel boven de kaarten
+    const main = document.querySelector("main");
+    const kop = document.createElement("div");
+    kop.id = "p1-heading";
+    kop.innerHTML = "<h1>Laden</h1><p>Laadt wanneer stroom het goedkoopst is en houdt het huis onder de piek.</p>";
+    main.prepend(kop);
+
+    // Prijs per uur, na de status
+    const prijzen = document.createElement("section");
+    prijzen.id = "p1-prices";
+    prijzen.className = "card";
+    prijzen.hidden = true;
+    prijzen.innerHTML =
+      '<div class="title">Prijs per uur<span class="p1-legend"><span><i style="background:var(--green)"></i>laden</span><span><i style="background:var(--purple)"></i>duur</span></span></div>' +
+      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
+    $id("status-card").after(prijzen);
+
+    // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
+    const pauze = document.createElement("div");
+    pauze.id = "p1-pauze";
+    pauze.setAttribute("role", "status");
+    pauze.innerHTML =
+      '<strong>Gepauzeerd</strong><p class="note">Het huis verbruikt te veel. De auto laadt vanzelf verder zodra er genoeg ruimte is onder de max piek.</p>' +
+      '<button type="button" id="p1-pauze-stop">Niet meer hervatten</button>';
+    $id("status-card").append(pauze);
+    $id("p1-pauze-stop").addEventListener("click", () =>
+      post(`${PAUZE_STOPPEN}/press`)
+        .then(() => document.documentElement.classList.remove("p1-gepauzeerd"))
+        .catch(() => {}),
+    );
+
+    // Piekbegrenzing, voor Instellingen
+    const piek = document.createElement("section");
+    piek.id = "p1-card";
+    piek.className = "card";
+    piek.innerHTML =
+      '<div class="title">Piekbegrenzing</div>' +
+      '<p class="p1-sub" id="p1-meter-sub">HomeWizard P1 zoeken …</p>' +
+      '<div class="p1-tiles"><div class="p1-tile"><span>Nu van het net</span><strong id="p1-grid">–</strong> <small>kW</small></div>' +
+      '<div class="p1-tile"><span>Max piek</span><strong id="p1-peak-now">–</strong> <small>kW</small></div></div>' +
+      '<div class="p1-meter"><div id="p1-fill"></div></div>' +
+      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Is dat niet genoeg, dan pauzeert hij. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW: zet de piek daar ruim boven.</p>' +
+      '<div id="p1-edit" hidden>' +
+      '<label class="row"><span>Max piek (kW)</span><input id="p1-peak" inputmode="decimal" placeholder="5,0"></label>' +
+      '<label class="row"><span>HomeWizard IP</span><input id="p1-ip" inputmode="decimal" placeholder="zoeken"></label>' +
+      '<p class="note" id="p1-note"></p>' +
+      '<button id="p1-save" class="primary">Opslaan</button><button id="p1-find">HomeWizard opnieuw zoeken</button></div>' +
+      '<button id="p1-open">Piek wijzigen</button>';
+    settings.before(piek);
+
+    // Instellingen: Afrekening na Soort contract
+    const contract = $id("set-price")?.closest(".row");
+    if (contract) {
+      const rij = document.createElement("div");
+      rij.className = "row";
+      rij.innerHTML =
+        '<span>Afrekening</span><div class="p1-seg" role="radiogroup" aria-label="Afrekening">' +
+        '<button type="button" role="radio" data-optie="Per kwartier" aria-checked="false">Per kwartier</button>' +
+        '<button type="button" role="radio" data-optie="Per uur" aria-checked="false">Per uur</button></div>';
+      contract.after(rij);
+      const uitleg = document.createElement("p");
+      uitleg.className = "note";
+      uitleg.id = "p1-afrekening-note";
+      uitleg.textContent = "Zoals je leverancier afrekent. Per uur: de planning kiest de goedkoopste hele uren. Wordt meteen bewaard.";
+      rij.after(uitleg);
+      for (const b of rij.querySelectorAll("button"))
+        b.addEventListener("click", async () => {
+          try {
+            await post(`${PER_UUR}/${b.dataset.optie === "Per uur" ? "turn_on" : "turn_off"}`);
+            toonAfrekening(b.dataset.optie);
+            laadPrijzen();
+          } catch {
+            uitleg.textContent = "Kon de afrekening niet bewaren. Probeer opnieuw.";
+          }
+        });
+    }
+
+    // Planning: Nu laden naast Planning verwijderen, zodat je niet eerst de planning moet wissen. Het bordje laadt dan
+    // meteen, met dezelfde knop als de scheduler toont wanneer er geen planning is.
+    const verwijderen = $id("delete-schedule");
+    const duo = document.createElement("div");
+    duo.id = "p1-plan-actions";
+    const nuLaden = document.createElement("button");
+    nuLaden.id = "p1-charge-now";
+    nuLaden.type = "button";
+    nuLaden.textContent = "Nu laden";
+    nuLaden.addEventListener("click", () => $id("charge-now").click());
+    verwijderen.before(duo);
+    duo.append(nuLaden, verwijderen);
+
+    // Instellingen: thuisbatterij. Omvormer en stick liggen vast in de firmware, hier alleen ter info.
+    const batterij = document.createElement("div");
+    batterij.id = "p1-battery";
+    batterij.innerHTML =
+      '<div class="p1-group">Thuisbatterij</div>' +
+      '<div class="row"><span>Omvormer</span><span class="p1-vast">Solis S6-EH3P10K2-H<br>stick S2-WL-ST</span></div>' +
+      '<div class="row"><span id="p1-battery-label">Batterij vasthouden tijdens laden</span>' +
+      '<button type="button" id="p1-battery-switch" role="switch" aria-checked="false" aria-labelledby="p1-battery-label"><i></i></button></div>' +
+      '<p class="note">De auto laadt dan van het net en de zon, niet uit de thuisbatterij. Wordt meteen bewaard.</p>' +
+      '<p class="note" id="p1-battery-status" role="status"></p>';
+    $id("save-settings").before(batterij);
+    $id("p1-battery-switch").addEventListener("click", async (e) => {
+      const aan = e.currentTarget.getAttribute("aria-checked") !== "true";
+      try {
+        await post(`${BATTERIJ}/${aan ? "turn_on" : "turn_off"}`);
+        await laadBatterij();
+      } catch {
+        $id("p1-battery-status").textContent = "Kon dit niet bewaren. Probeer opnieuw.";
+      }
+    });
+
+    // Instellingen: Opslaan naast Annuleren, Setup opnieuw starten apart
+    const opslaan = $id("save-settings");
+    const annuleren = $id("cancel-settings");
+    const acties = document.createElement("div");
+    acties.id = "p1-actions";
+    opslaan.before(acties);
+    acties.append(opslaan, annuleren);
+    const bordje = document.createElement("div");
+    bordje.className = "p1-group";
+    bordje.textContent = "Bordje";
+    $id("pair-key").before(bordje);
+    const demo = document.createElement("button");
+    demo.id = "p1-demo-open";
+    demo.type = "button";
+    demo.textContent = "Demo bekijken";
+    demo.addEventListener("click", window.p1Demo.start);
+    $id("pair-key").before(demo);
+    const gevaar = document.createElement("div");
+    gevaar.id = "p1-danger";
+    gevaar.innerHTML =
+      '<div class="p1-group">Opgelet</div><p class="note">Wist alle instellingen en de sleutel van de auto. Je begint de setup opnieuw.</p>';
+    gevaar.append($id("restart-setup"));
+    settings.querySelector(".body").append(gevaar);
+
+    // Piekbegrenzing: wijzigen
+    const edit = $id("p1-edit");
+    $id("p1-open").addEventListener("click", () => {
+      edit.hidden = !edit.hidden;
+      $id("p1-open").textContent = edit.hidden ? "Piek wijzigen" : "Sluiten";
+      laadPiek(true);
+    });
+    $id("p1-save").addEventListener("click", async () => {
+      const n = $id("p1-note");
+      const v = parseFloat(String($id("p1-peak").value).replace(",", "."));
+      const a = String($id("p1-ip").value).trim();
+      if (!(v >= 2.5 && v <= 25)) return void (n.textContent = "Kies een piek tussen 2,5 en 25 kW.");
+      if (a && !/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return void (n.textContent = "Een IP-adres ziet eruit als 192.168.1.50.");
+      try {
+        await post(`${PIEK}/set?value=${v}`);
+        await post(`${IP}/set?value=${encodeURIComponent(a)}`);
+        n.textContent = "Opgeslagen.";
+        laadPiek(true);
+      } catch {
+        n.textContent = "Kon niet opslaan. Probeer opnieuw.";
+      }
+    });
+    $id("p1-find").addEventListener("click", async () => {
+      const n = $id("p1-note");
+      n.textContent = "Het netwerk doorzoeken …";
+      try {
+        await post(`${ZOEK}/press`);
+        setTimeout(() => {
+          laadPiek(true);
+          n.textContent = "";
+        }, 6000);
+      } catch {
+        n.textContent = "Kon niet zoeken. Probeer opnieuw.";
+      }
+    });
+
+    vertaalKnoop(document.body);
+    new MutationObserver((lijst) => {
+      for (const m of lijst) {
+        if (m.type === "characterData") vertaalKnoop(m.target);
+        for (const n of m.addedNodes) vertaalKnoop(n);
+        if (m.type === "attributes") vertaalKnoop(m.target);
+      }
+      for (const a of document.querySelectorAll('#update-card a[href*="/releases"]')) a.href = `${REPO}/releases`;
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["placeholder", "aria-label", "title"],
+    });
+
+    laadPiek(true);
+    laadPrijzen();
+    laadAfrekening();
+    laadBatterij().catch(() => {});
+    setInterval(() => laadBatterij().catch(() => {}), 10000);
+    setInterval(() => laadPiek(false), 10000);
+    laadPauze();
+    setInterval(laadPauze, 5000);
+    setInterval(laadPrijzen, 60000);
+    return true;
+  }
+
+  // --- Gegevens ------------------------------------------------------------------------------------------------
+  function toonAfrekening(optie) {
+    for (const b of document.querySelectorAll(".p1-seg button"))
+      b.setAttribute("aria-checked", String(b.dataset.optie === optie));
+    const sub = $id("p1-prices-sub");
+    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder nettarief" : "Marktprijs, uurgemiddelde van de kwartieren, zonder nettarief";
+  }
+  const laadAfrekening = () =>
+    get(PER_UUR).then((j) => toonAfrekening(j.value === true || j.state === "ON" ? "Per uur" : "Per kwartier")).catch(() => {});
+
+  // De status van de Solis, in de volgorde van enum Status in solis.h
+  async function laadBatterij() {
+    const [s, t] = await Promise.all([get(BATTERIJ), get(SOLIS)]);
+    const aan = s.value === true || s.state === "ON";
+    const [status, ip, soc, watt, ampere] = String(t.value || "0").split(";");
+    const stand = `batterij ${soc}%, mag ${komma(Number(ampere), 1)} A ontladen`;
+    const TEKST = [
+      aan ? "Nog niet nagekeken. Na een herstart duurt dat enkele minuten." : "",
+      "De omvormer zoeken op het netwerk …",
+      "Omvormer niet gevonden. Staat Modbus TCP aan op de stick, en hangt die op hetzelfde netwerk?",
+      `Omvormer gevonden op ${ip}: ${stand}.`,
+      `De batterij wordt nu vastgehouden (${soc}%).`,
+      `Opgelet: de ontlaadstroom staat op 0, maar de batterij levert nog ${watt} W. Staat Solis AI of Smart Strategy uit in de Solis-app?`,
+      "De ontlaadstroom stond al op 0 A in de omvormer. Het bordje laat dat zo: zet ze zelf juist in de Solis-app.",
+      "De omvormer nam het niet aan: de batterij wordt niet vastgehouden. Zet Solis AI of Smart Strategy uit in de Solis-app.",
+      "Opgelet: de ontlaadstroom is nog niet teruggezet. Het bordje blijft proberen.",
+    ];
+    $id("p1-battery-switch").setAttribute("aria-checked", String(aan));
+    const p = $id("p1-battery-status");
+    p.textContent = TEKST[Number(status)] ?? "";
+    p.classList.toggle("fout", [2, 5, 6, 7, 8].includes(Number(status)));
+  }
+
+  const laadPauze = () =>
+    get(LAADPAUZE)
+      .then((j) => document.documentElement.classList.toggle("p1-gepauzeerd", String(j.value) === "1"))
+      .catch(() => {});
+
+  async function laadPiek(velden) {
+    try {
+      const [p, a, ip] = await Promise.all([get(PIEK), get(AFNAME), get(IP)]);
+      const piek = parseFloat(p.value);
+      const afname = parseFloat(a.value);
+      $id("p1-peak-now").textContent = isNaN(piek) ? "–" : komma(piek, 1);
+      $id("p1-grid").textContent = isNaN(afname) ? "–" : komma(afname, 2);
+      $id("p1-fill").style.width = isNaN(afname) || isNaN(piek) ? "0" : `${Math.min(100, (afname / piek) * 100)}%`;
+      $id("p1-meter-sub").textContent = ip.value
+        ? `HomeWizard P1 op ${ip.value}${isNaN(afname) ? " · meting alleen tijdens het laden" : ""}`
+        : "HomeWizard P1 niet gevonden: zet de lokale API aan in de HomeWizard-app";
+      if (velden) {
+        $id("p1-peak").value = isNaN(piek) ? "" : komma(piek, 1);
+        $id("p1-ip").value = ip.value || "";
+      }
+    } catch {}
+  }
+
+  async function laadPrijzen() {
+    const kaart = $id("p1-prices");
+    try {
+      const [u, w] = await Promise.all([get(UURPRIJZEN), get(VENSTERS).catch(() => ({ value: "" }))]);
+      const [start, reeks] = String(u.value || "").split(";");
+      const prijzen = (reeks || "").split(",").map((x) => (x === "" ? NaN : Number(x)));
+      if (!start || prijzen.filter((x) => !isNaN(x)).length < 2) return void (kaart.hidden = true);
+      const vensters = String(w.value || "")
+        .split(";")
+        .slice(1)
+        .map((x) => x.split(",").map(Number));
+      const t0 = Number(start);
+      const geldig = prijzen.filter((x) => !isNaN(x));
+      const min = Math.min(0, ...geldig);
+      const max = Math.max(...geldig);
+      const duur = min + (max - min) * 0.7;
+      const balken = $id("p1-bars");
+      balken.textContent = "";
+      prijzen.forEach((p, i) => {
+        const b = document.createElement("div");
+        const van = t0 + i * 3600;
+        const laadt = vensters.some(([s, e]) => s < van + 3600 && e > van);
+        if (laadt) b.className = "charge";
+        else if (p >= duur) b.className = "dear";
+        if (i === 0) b.classList.add("now");
+        b.style.height = isNaN(p) ? "0" : `${Math.max(3, ((p - min) / (max - min || 1)) * 100)}%`;
+        const u = new Date(van * 1000).getHours();
+        b.title = `${u}u: ${isNaN(p) ? "onbekend" : komma(p, 1) + " c/kWh"}${laadt ? " · laden" : ""}`;
+        balken.appendChild(b);
+      });
+      const as = $id("p1-axis");
+      as.textContent = "";
+      const stap = Math.max(1, Math.ceil(prijzen.length / 5));
+      for (let i = 0; i < prijzen.length; i += stap) {
+        const s = document.createElement("span");
+        const u = new Date((t0 + i * 3600) * 1000).getHours();
+        s.textContent = i === 0 ? `nu ${u}u` : `${u}u`;
+        as.appendChild(s);
+      }
+      kaart.hidden = false;
+    } catch {
+      kaart.hidden = true;
+    }
+  }
+
+  const wacht = setInterval(() => {
+    if (bouw()) clearInterval(wacht);
+  }, 200);
+
+  // Icoon van de pagina (tabblad, beginscherm): ons logo, de stekker in amber op zijn lichte vlak,
+  // in plaats van dat van de scheduler. Getekend nadat de scheduler het zijne zette.
+  async function icoon() {
+    const logo = new Image();
+    logo.src = `data:image/svg+xml,${encodeURIComponent(
+      STEKKER_SVG(24).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '),
+    )}`;
+    await logo.decode();
+    const doek = Object.assign(document.createElement("canvas"), { width: 180, height: 180 });
+    const d = doek.getContext("2d");
+    d.fillStyle = "#fbf1e0";
+    d.fillRect(0, 0, 180, 180);
+    d.drawImage(logo, 30, 30, 120, 120);
+    const url = doek.toDataURL();
+    for (const l of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')) l.remove();
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      `<link rel="icon" href="${url}"><link rel="apple-touch-icon" href="${url}">`,
+    );
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#f5f6f8");
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Tesla Charge");
+  }
+  // Naam in het tabblad: de scheduler zet de zijne bij het laden, deze komt erna.
+  document.title = "Tesla Charge";
+  new MutationObserver(() => {
+    if (document.title !== "Tesla Charge") document.title = "Tesla Charge";
+  }).observe(document.head, { childList: true, subtree: true, characterData: true });
+
+  let icoonGezet = false;
+  const zetIcoon = () => {
+    const l = document.querySelector('link[rel="apple-touch-icon"]');
+    if (icoonGezet || !l) return false; // wacht tot de scheduler het zijne zette
+    icoonGezet = true;
+    void icoon();
+    return true;
+  };
+  // Vragen van de scheduler (confirm) in het Nederlands.
+  const VRAGEN = {
+    "Restart the board?": "Het bordje herstarten?",
+    "Reset the savings? They start again from zero today.": "Besparing op nul zetten? Ze begint vandaag opnieuw bij nul.",
+    "Sit in the car with your Tesla key card. After OK, tap the card on the console and confirm on the car's screen.":
+      "Ga in de auto zitten met je Tesla-sleutelkaart. Tik na OK met de kaart op de middenconsole en bevestig op het scherm van de auto.",
+    "Restart the setup? The board forgets its settings, its key and Ready by, and keeps its Wi-Fi and the savings.":
+      "Opnieuw beginnen? Het bordje vergeet zijn instellingen, zijn sleutel en Klaar om. De wifi en de besparing blijven.",
+  };
+  const vraag = window.confirm.bind(window);
+  window.confirm = (t) => vraag(VRAGEN[t] ?? vertaal(String(t ?? "")));
+
+  // Setup: de kop toont de stap, met een balk (prijzen, auto, sleutel).
+  const STAPPEN = [["prices-step"], ["phone-step", "car-step"], ["key-step"], ["done-step"]];
+  function setupKop() {
+    const kop = $id("p1-heading");
+    const kaart = $id("setup-card");
+    if (!kop || !kaart) return;
+    const zichtbaar = (id) => $id(id) && !$id(id).hidden;
+    const stap = kaart.hidden ? -1 : STAPPEN.findIndex((ids) => ids.some(zichtbaar));
+    const sleutel = stap < 0 ? "gewoon" : `stap${stap}`;
+    if (kop.dataset.stand === sleutel) return;
+    kop.dataset.stand = sleutel;
+    if (stap < 0) {
+      if ($id("p1-restart")) $id("p1-restart").hidden = true;
+      kop.innerHTML = "<h1>Laden</h1><p>Laadt wanneer stroom het goedkoopst is en houdt het huis onder de piek.</p>";
+      return;
+    }
+    const klaar = stap === 3;
+    // Bij elke stap: opnieuw beginnen, van nul (de knop "Setup opnieuw starten" van de scheduler).
+    let opnieuw = $id("p1-restart");
+    if (!opnieuw) {
+      opnieuw = document.createElement("button");
+      opnieuw.id = "p1-restart";
+      opnieuw.type = "button";
+      opnieuw.textContent = "Opnieuw beginnen";
+      opnieuw.addEventListener("click", () => $id("restart-setup")?.click());
+      kaart.appendChild(opnieuw);
+      const demo = document.createElement("button");
+      demo.id = "p1-demo-setup";
+      demo.type = "button";
+      demo.textContent = "Eerst een demo bekijken";
+      demo.addEventListener("click", window.p1Demo.start);
+      opnieuw.before(demo);
+    }
+    opnieuw.hidden = klaar;
+    $id("p1-demo-setup").hidden = klaar;
+    kop.innerHTML =
+      `<p class="p1-stap">${klaar ? "Klaar" : `Stap ${stap + 1} van 3`}</p>` +
+      `<h1>${klaar ? "Alles staat klaar" : "Instellen"}</h1>` +
+      `<p>${klaar ? "Het bordje laadt voortaan wanneer stroom het goedkoopst is." : "Een paar gegevens, en het bordje laadt de auto wanneer stroom het goedkoopst is."}</p>` +
+      `<div id="p1-steps">${[0, 1, 2].map((i) => `<span class="${i <= stap || klaar ? "klaar" : ""}"></span>`).join("")}</div>`;
+  }
+  const wachtSetup = setInterval(() => {
+    const kaart = $id("setup-card");
+    if (!kaart || !$id("p1-heading")) return;
+    clearInterval(wachtSetup);
+    new MutationObserver(setupKop).observe(kaart, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+    setupKop();
+  }, 200);
+
+  const wachtIcoon = setInterval(() => {
+    if (zetIcoon()) clearInterval(wachtIcoon);
+  }, 200);
+})();
+
+</script>
+</body>
+</html>
