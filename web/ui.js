@@ -529,6 +529,12 @@
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#f5f6f8");
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", "Tesla Charge");
   }
+  // Naam in het tabblad: de scheduler zet de zijne bij het laden, deze komt erna.
+  document.title = "Tesla Charge";
+  new MutationObserver(() => {
+    if (document.title !== "Tesla Charge") document.title = "Tesla Charge";
+  }).observe(document.head, { childList: true, subtree: true, characterData: true });
+
   let icoonGezet = false;
   const zetIcoon = () => {
     const l = document.querySelector('link[rel="apple-touch-icon"]');
