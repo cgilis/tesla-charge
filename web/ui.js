@@ -7,6 +7,7 @@
 // - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
 // - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
 // - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
+// - Demo (web/demo.js): een knop in de setup en in Instellingen.
 // - Instellingen: Afrekening per kwartier of per uur, Opslaan naast Annuleren, Setup opnieuw starten apart.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
@@ -209,6 +210,7 @@
     [/^(Denmark|Norway|Sweden), (\w+)$/, (m) => `${{ Denmark: "Denemarken", Norway: "Noorwegen", Sweden: "Zweden" }[m[1]]}, ${m[2]}`],
     [/^(.+), digital meter$/, (m) => `${m[1]}, digitale meter`],
     [/^(.+), (one|two|three) rates?$/, (m) => `${m[1]}, ${{ one: "één tarief", two: "twee tarieven", three: "drie tarieven" }[m[2]]}`],
+    [/^(.+?) ·\s([\d.]+)\skW$/, (m) => `${WOORDEN[m[1]] ?? m[1]} ·\u00a0${m[2].replace(".", ",")}\u00a0kW`],
     [/^Charges at (.+)$/, (m) => `Laadt om ${dagen(m[1])}`],
     [/^Schedule: (\d+)% by (.+)$/, (m) => `Planning: ${m[1]}% tegen ${dagen(m[2])}`],
     [/^Didn't work \(no answer\)\. Try again\.$/, () => "Lukte niet (geen antwoord). Probeer opnieuw."],
@@ -387,6 +389,12 @@
     bordje.className = "p1-group";
     bordje.textContent = "Bordje";
     $id("pair-key").before(bordje);
+    const demo = document.createElement("button");
+    demo.id = "p1-demo-open";
+    demo.type = "button";
+    demo.textContent = "Demo bekijken";
+    demo.addEventListener("click", window.p1Demo.start);
+    $id("pair-key").before(demo);
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
     gevaar.innerHTML =
@@ -630,8 +638,15 @@
       opnieuw.textContent = "Opnieuw beginnen";
       opnieuw.addEventListener("click", () => $id("restart-setup")?.click());
       kaart.appendChild(opnieuw);
+      const demo = document.createElement("button");
+      demo.id = "p1-demo-setup";
+      demo.type = "button";
+      demo.textContent = "Eerst een demo bekijken";
+      demo.addEventListener("click", window.p1Demo.start);
+      opnieuw.before(demo);
     }
     opnieuw.hidden = klaar;
+    $id("p1-demo-setup").hidden = klaar;
     kop.innerHTML =
       `<p class="p1-stap">${klaar ? "Klaar" : `Stap ${stap + 1} van 3`}</p>` +
       `<h1>${klaar ? "Alles staat klaar" : "Instellen"}</h1>` +

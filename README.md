@@ -14,6 +14,8 @@ huis, de auto inbegrepen, onder een maximale piek in kW (capaciteitstarief).
 - **Thuisbatterij vasthouden:** optioneel ontlaadt de thuisbatterij niet terwijl de auto laadt
   (Solis S6-EH3P10K2-H met datalogger S2-WL-ST, Modbus TCP). Zet Solis AI / Smart Strategy
   uit in de Solis-app.
+- **Demo:** *Eerst een demo bekijken* in de setup, of `http://tesla.local/?demo`, toont de pagina met
+  voorbeeldgegevens. Het bordje en de auto merken er niets van.
 - **Updates vanop afstand:** een nieuwe release verschijnt op de pagina als
   *Update available*.
 
