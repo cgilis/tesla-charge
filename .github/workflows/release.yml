@@ -39,7 +39,7 @@ jobs:
           raw="https://raw.githubusercontent.com/zygimantas/esphome-tesla-ble-scheduler/$upstream_ref/web"
           sed -i "s#__REPO_URL__#$repo#g" web/ui.js firmware.yaml
           { curl -fsSL "$raw/web_ui.css"; echo; cat web/ui.css; } > web/combined.css
-          { curl -fsSL "$raw/web_ui.js"; echo; cat web/ui.js; } > web/combined.js
+          { cat web/demo.js; echo; curl -fsSL "$raw/web_ui.js"; echo; cat web/ui.js; } > web/combined.js
           ! grep -n "__REPO_URL__" firmware.yaml web/combined.js
 
       - name: Firmware bouwen

@@ -313,6 +313,43 @@ button.danger {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
+/* Demo: de balk onderaan, en wat in de demo niets te zoeken heeft */
+#p1-demo-bar {
+  position: fixed;
+  z-index: 3;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  background: #fbf1e0;
+  border-top: 1px solid #ecd9b4;
+  color: #5c3c08;
+  font-size: 14px;
+}
+#p1-demo-bar button {
+  width: auto;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #5c3c08;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.p1-demo body {
+  padding-bottom: 72px;
+}
+.p1-demo #toast {
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+}
+.p1-demo :is(#p1-danger, #pair-key, #test-topic, #p1-demo-open) {
+  display: none;
+}
+
 /* Thuisbatterij */
 .p1-vast {
   color: var(--muted);
