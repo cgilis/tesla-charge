@@ -537,6 +537,18 @@
     void icoon();
     return true;
   };
+  // Vragen van de scheduler (confirm) in het Nederlands.
+  const VRAGEN = {
+    "Restart the board?": "Het bordje herstarten?",
+    "Reset the savings? They start again from zero today.": "Besparing op nul zetten? Ze begint vandaag opnieuw bij nul.",
+    "Sit in the car with your Tesla key card. After OK, tap the card on the console and confirm on the car's screen.":
+      "Ga in de auto zitten met je Tesla-sleutelkaart. Tik na OK met de kaart op de middenconsole en bevestig op het scherm van de auto.",
+    "Restart the setup? The board forgets its settings, its key and Ready by, and keeps its Wi-Fi and the savings.":
+      "Opnieuw beginnen? Het bordje vergeet zijn instellingen, zijn sleutel en Klaar om. De wifi en de besparing blijven.",
+  };
+  const vraag = window.confirm.bind(window);
+  window.confirm = (t) => vraag(VRAGEN[t] ?? vertaal(String(t ?? "")));
+
   // Setup: de kop toont de stap, met een balk (prijzen, auto, sleutel).
   const STAPPEN = [["prices-step"], ["phone-step", "car-step"], ["key-step"], ["done-step"]];
   function setupKop() {
@@ -549,10 +561,22 @@
     if (kop.dataset.stand === sleutel) return;
     kop.dataset.stand = sleutel;
     if (stap < 0) {
+      if ($id("p1-restart")) $id("p1-restart").hidden = true;
       kop.innerHTML = "<h1>Laden</h1><p>Laadt wanneer stroom het goedkoopst is en houdt het huis onder de piek.</p>";
       return;
     }
     const klaar = stap === 3;
+    // Bij elke stap: opnieuw beginnen, van nul (de knop "Setup opnieuw starten" van de scheduler).
+    let opnieuw = $id("p1-restart");
+    if (!opnieuw) {
+      opnieuw = document.createElement("button");
+      opnieuw.id = "p1-restart";
+      opnieuw.type = "button";
+      opnieuw.textContent = "Opnieuw beginnen";
+      opnieuw.addEventListener("click", () => $id("restart-setup")?.click());
+      kaart.appendChild(opnieuw);
+    }
+    opnieuw.hidden = klaar;
     kop.innerHTML =
       `<p class="p1-stap">${klaar ? "Klaar" : `Stap ${stap + 1} van 3`}</p>` +
       `<h1>${klaar ? "Alles staat klaar" : "Instellen"}</h1>` +

@@ -437,3 +437,25 @@ a.button[href*="buymeacoffee"] { display: none; }
   font-size: 13px;
   font-weight: 500;
 }
+
+/* Opnieuw beginnen, onder elke stap van de setup: een stille tekstknop. */
+#p1-restart {
+  display: block;
+  width: auto;
+  min-height: 0;
+  margin: 2px auto 0;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#p1-restart[hidden] {
+  display: none;
+}
+#p1-restart:hover {
+  color: var(--red);
+}
