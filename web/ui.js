@@ -54,9 +54,42 @@
     "Last 12 months": "Laatste 12 maanden",
     "Reset savings": "Besparing op nul zetten",
     Setup: "Instellen",
-    "Setup: prices": "Instellen: prijzen",
-    "Setup: your car": "Instellen: je auto",
-    "Setup: charging key": "Instellen: laadsleutel",
+    "Setup: prices": "Prijzen",
+    "Setup: your car": "Je auto",
+    "Setup: charging key": "Laadsleutel",
+    Choose: "Kies",
+    "Not listed": "Staat er niet bij",
+    "Looking for the car …": "Auto zoeken …",
+    "Waiting for the car …": "Wachten op de auto …",
+    "Try again": "Opnieuw proberen",
+    "Create key": "Sleutel aanmaken",
+    "17 letters and digits": "17 letters en cijfers",
+    "QR code": "QR-code",
+    "About the country or area": "Over het land of de zone",
+    "About the grid plan": "Over de netbeheerder",
+    "About the contract type": "Over het soort contract",
+    "About the supplier's margin": "Over de marge van de leverancier",
+    "About the supplier's part": "Over de prijs van de leverancier",
+    "About the VIN": "Over het VIN",
+    "About the battery": "Over de batterij",
+    "About the charging power": "Over het laadvermogen",
+    "About phone messages": "Over meldingen op je telefoon",
+    "About the warning price": "Over de waarschuwingsprijs",
+    "If your plan is a standard one that other customers have too,":
+      "Is je tariefplan een standaardplan dat andere klanten ook hebben,",
+    "ask for it": "vraag het aan",
+    "add it yourself": "voeg het zelf toe",
+    ", and choose it here once a release brings it. If not, create a custom plan in":
+      ", en kies het hier zodra een nieuwe versie het meebrengt. Zo niet, maak dan een eigen plan in",
+    "the plans' format": "het formaat van de plannen",
+    "and upload it below, now or later.": "en laad het hieronder op, nu of later.",
+    "No grid plans here yet. If your plan is a standard one that other customers have too,":
+      "Hier nog geen netbeheerders. Is je tariefplan een standaardplan dat andere klanten ook hebben,",
+    Austria: "Oostenrijk", Belgium: "België", Bulgaria: "Bulgarije", Croatia: "Kroatië", Czechia: "Tsjechië",
+    Estonia: "Estland", Finland: "Finland", France: "Frankrijk", Germany: "Duitsland", Hungary: "Hongarije",
+    Ireland: "Ierland", "Italy (north)": "Italië (noord)", Latvia: "Letland", Lithuania: "Litouwen",
+    Luxembourg: "Luxemburg", Netherlands: "Nederland", Poland: "Polen", Portugal: "Portugal",
+    Romania: "Roemenië", Slovakia: "Slowakije", Slovenia: "Slovenië", Spain: "Spanje", Switzerland: "Zwitserland",
     "Country / Area": "Land / zone",
     "Grid plan": "Netbeheerder",
     "My plan isn't listed": "Mijn netbeheerder staat er niet bij",
@@ -162,7 +195,17 @@
       .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
   const geld = (s) =>
     s.replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+  const eenheid = (e) =>
+    e.replace("EUR with VAT per kWh", "€ incl. btw per kWh").replace(", without grid fees", ", zonder nettarieven");
   const PATRONEN = [
+    [/^Supplier's margin \((.+)\)$/, (m) => `Marge leverancier (${eenheid(m[1])})`],
+    [/^Supplier's part \((.+)\)$/, (m) => `Prijs leverancier (${eenheid(m[1])})`],
+    [/^Warning price \((.+)\)$/, (m) => `Waarschuwingsprijs (${eenheid(m[1])})`],
+    [/^From (\S+) to (\S+) (EUR.+)$/, (m) => `Van ${m[1].replace(".", ",")} tot ${m[2].replace(".", ",")} ${eenheid(m[3])}`],
+    [/^A VIN has 17 letters and digits, and this one has (\d+)\.$/, (m) => `Een VIN heeft 17 letters en cijfers, dit heeft er ${m[1]}.`],
+    [/^(Denmark|Norway|Sweden), (\w+)$/, (m) => `${{ Denmark: "Denemarken", Norway: "Noorwegen", Sweden: "Zweden" }[m[1]]}, ${m[2]}`],
+    [/^(.+), digital meter$/, (m) => `${m[1]}, digitale meter`],
+    [/^(.+), (one|two|three) rates?$/, (m) => `${m[1]}, ${{ one: "één tarief", two: "twee tarieven", three: "drie tarieven" }[m[2]]}`],
     [/^Charges at (.+)$/, (m) => `Laadt om ${dagen(m[1])}`],
     [/^Schedule: (\d+)% by (.+)$/, (m) => `Planning: ${m[1]}% tegen ${dagen(m[2])}`],
     [/^Didn't work \(no answer\)\. Try again\.$/, () => "Lukte niet (geen antwoord). Probeer opnieuw."],
@@ -489,6 +532,36 @@
     void icoon();
     return true;
   };
+  // Setup: de kop toont de stap, met een balk (prijzen, auto, sleutel).
+  const STAPPEN = [["prices-step"], ["phone-step", "car-step"], ["key-step"], ["done-step"]];
+  function setupKop() {
+    const kop = $id("p1-heading");
+    const kaart = $id("setup-card");
+    if (!kop || !kaart) return;
+    const zichtbaar = (id) => $id(id) && !$id(id).hidden;
+    const stap = kaart.hidden ? -1 : STAPPEN.findIndex((ids) => ids.some(zichtbaar));
+    const sleutel = stap < 0 ? "gewoon" : `stap${stap}`;
+    if (kop.dataset.stand === sleutel) return;
+    kop.dataset.stand = sleutel;
+    if (stap < 0) {
+      kop.innerHTML = "<h1>Laden</h1><p>Laadt wanneer stroom het goedkoopst is en houdt het huis onder de piek.</p>";
+      return;
+    }
+    const klaar = stap === 3;
+    kop.innerHTML =
+      `<p class="p1-stap">${klaar ? "Klaar" : `Stap ${stap + 1} van 3`}</p>` +
+      `<h1>${klaar ? "Alles staat klaar" : "Instellen"}</h1>` +
+      `<p>${klaar ? "Het bordje laadt voortaan wanneer stroom het goedkoopst is." : "Een paar gegevens, en het bordje laadt de auto wanneer stroom het goedkoopst is."}</p>` +
+      `<div id="p1-steps">${[0, 1, 2].map((i) => `<span class="${i <= stap || klaar ? "klaar" : ""}"></span>`).join("")}</div>`;
+  }
+  const wachtSetup = setInterval(() => {
+    const kaart = $id("setup-card");
+    if (!kaart || !$id("p1-heading")) return;
+    clearInterval(wachtSetup);
+    new MutationObserver(setupKop).observe(kaart, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+    setupKop();
+  }, 200);
+
   const wachtIcoon = setInterval(() => {
     if (zetIcoon()) clearInterval(wachtIcoon);
   }, 200);
