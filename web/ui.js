@@ -54,6 +54,9 @@
     "Last 12 months": "Laatste 12 maanden",
     "Reset savings": "Besparing op nul zetten",
     Setup: "Instellen",
+    "Setup: prices": "Instellen: prijzen",
+    "Setup: your car": "Instellen: je auto",
+    "Setup: charging key": "Instellen: laadsleutel",
     "Country / Area": "Land / zone",
     "Grid plan": "Netbeheerder",
     "My plan isn't listed": "Mijn netbeheerder staat er niet bij",
@@ -445,5 +448,42 @@
 
   const wacht = setInterval(() => {
     if (bouw()) clearInterval(wacht);
+  }, 200);
+
+  // Icoon van de pagina (tabblad, beginscherm): het logo linksboven, wit op het zwart van de knoppen,
+  // in plaats van dat van de scheduler op zijn blauw. Getekend nadat de scheduler het zijne zette.
+  const ZWART = "#16161a";
+  async function icoon() {
+    const logo = new Image();
+    logo.src = `data:image/svg+xml,${encodeURIComponent(
+      LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" ').replaceAll(
+        "currentColor",
+        ZWART,
+      ),
+    )}`;
+    await logo.decode();
+    const doek = Object.assign(document.createElement("canvas"), { width: 180, height: 180 });
+    const d = doek.getContext("2d");
+    d.fillStyle = ZWART;
+    d.fillRect(0, 0, 180, 180);
+    d.drawImage(logo, 33, 33, 116, 116);
+    const url = doek.toDataURL();
+    for (const l of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')) l.remove();
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      `<link rel="icon" href="${url}"><link rel="apple-touch-icon" href="${url}">`,
+    );
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#f5f6f8");
+  }
+  let icoonGezet = false;
+  const zetIcoon = () => {
+    const l = document.querySelector('link[rel="apple-touch-icon"]');
+    if (icoonGezet || !l) return false; // wacht tot de scheduler het zijne zette
+    icoonGezet = true;
+    void icoon();
+    return true;
+  };
+  const wachtIcoon = setInterval(() => {
+    if (zetIcoon()) clearInterval(wachtIcoon);
   }, 200);
 })();
