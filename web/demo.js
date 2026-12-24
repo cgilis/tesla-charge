@@ -5,9 +5,12 @@
 // De workflow plakt dit vóór web_ui.js van de scheduler: in de demo vervangt het fetch() en EventSource door een bordje
 // dat alleen in deze browser bestaat. Het echte bordje, de auto en de omvormer krijgen niets; alleen de lijst met landen
 // en netbeheerders (GET /settings/options) wordt gelezen. Een andere telefoon of tab ziet gewoon de echte pagina.
+//
+// Zonder bordje: web/demopagina.py maakt van dezelfde bestanden één losse webpagina, die altijd in de demo staat.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
-  const actief = new URLSearchParams(location.search).has("demo");
+  const los = window.p1Demopagina; // { opties }: de losse webpagina, zonder bordje
+  const actief = Boolean(los) || new URLSearchParams(location.search).has("demo");
   window.p1Demo = {
     actief,
     start: () => location.assign("/?demo"),
@@ -15,6 +18,10 @@
   };
   if (!actief) return;
   document.documentElement.classList.add("p1-demo");
+  if (los) {
+    document.documentElement.classList.add("p1-los");
+    window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+  }
 
   const UUR = 3600;
   const echt = window.fetch.bind(window);
@@ -185,10 +192,10 @@
   };
 
   window.fetch = async (wat, init = {}) => {
-    const url = new URL(wat instanceof Request ? wat.url : wat, location.href);
+    const url = new URL(wat instanceof Request ? wat.url : wat, "http://demo");
     const pad = decodeURIComponent(url.pathname);
-    if (url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
-    if (pad === "/settings/options") return echt("/settings/options");
+    if (url.host !== "demo" && url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
+    if (pad === "/settings/options") return los ? Response.json(los.opties) : echt("/settings/options");
     if (pad === "/settings") {
       if ((init.method ?? "GET") === "GET") return new Response(b.instellingen);
       b.instellingen = init.body;
@@ -209,8 +216,14 @@
     balk.id = "p1-demo-bar";
     balk.setAttribute("role", "region");
     balk.setAttribute("aria-label", "Demo");
-    balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span><button type=\"button\">Demo afsluiten</button>";
-    balk.querySelector("button").addEventListener("click", window.p1Demo.stop);
+    balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span>";
+    if (!los) {
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.textContent = "Demo afsluiten";
+      stop.addEventListener("click", window.p1Demo.stop);
+      balk.append(stop);
+    }
     document.body.append(balk);
   });
 })();
