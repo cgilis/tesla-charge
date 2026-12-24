@@ -567,3 +567,42 @@ a.button[href*="buymeacoffee"] { display: none; }
 #p1-pauze button {
   margin-top: 12px;
 }
+
+/* Wifi en Bluetooth: vier streepjes in plaats van dBm */
+#wifi,
+#ble {
+  display: none;
+}
+.p1-signaal {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.p1-signaal i {
+  width: 3px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.25;
+}
+.p1-signaal i:nth-child(1) { height: 4px; }
+.p1-signaal i:nth-child(2) { height: 6px; }
+.p1-signaal i:nth-child(3) { height: 9px; }
+.p1-signaal i:nth-child(4) { height: 12px; }
+.p1-signaal:is([data-n="1"], [data-n="2"], [data-n="3"], [data-n="4"]) i:nth-child(1),
+.p1-signaal:is([data-n="2"], [data-n="3"], [data-n="4"]) i:nth-child(2),
+.p1-signaal:is([data-n="3"], [data-n="4"]) i:nth-child(3),
+.p1-signaal[data-n="4"] i:nth-child(4) { opacity: 1; }
+
+/* Laadlimiet en Klaar om staan vast zolang er een planning is: dan gewone tekst, geen veld dat je lijkt te kunnen openen */
+#schedule-card .dropdown:has(select:disabled)::after {
+  display: none;
+}
+#schedule-card select:disabled {
+  padding-right: 0;
+  border-color: transparent;
+  background: transparent;
+  text-align: right;
+  text-align-last: right;
+  pointer-events: none;
+}

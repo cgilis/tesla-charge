@@ -701,6 +701,32 @@
     setupKop();
   }, 200);
 
+  // Wifi en Bluetooth: streepjes zoals op een telefoon in plaats van dBm. Het getal staat nog in de tooltip.
+  function signaal(id, naam, grenzen) {
+    const getal = $id(id);
+    if (!getal) return false;
+    const pil = getal.parentElement;
+    const streepjes = document.createElement("span");
+    streepjes.className = "p1-signaal";
+    streepjes.setAttribute("role", "img");
+    streepjes.innerHTML = "<i></i><i></i><i></i><i></i>";
+    getal.after(streepjes);
+    const toon = () => {
+      const dbm = parseFloat(getal.textContent);
+      const n = isNaN(dbm) ? 0 : 1 + grenzen.filter((g) => dbm >= g).length;
+      const tekst = `${naam}: ${["geen verbinding", "zwak", "matig", "goed", "zeer goed"][n]}`;
+      streepjes.dataset.n = n;
+      streepjes.setAttribute("aria-label", tekst);
+      pil.title = n ? `${tekst} (${getal.textContent})` : tekst;
+    };
+    toon();
+    new MutationObserver(toon).observe(getal, { childList: true, characterData: true, subtree: true });
+    return true;
+  }
+  const wachtSignaal = setInterval(() => {
+    if (signaal("wifi", "Wifi", [-75, -67, -60]) && signaal("ble", "Bluetooth met de auto", [-85, -75, -65])) clearInterval(wachtSignaal);
+  }, 200);
+
   const wachtIcoon = setInterval(() => {
     if (zetIcoon()) clearInterval(wachtIcoon);
   }, 200);
