@@ -833,7 +833,7 @@ button.danger {
 .p1-demo :is(#p1-danger, #pair-key, #test-topic, #p1-demo-open) {
   display: none;
 }
-.p1-los #restart {
+.p1-demo #restart {
   display: none;
 }
 
@@ -1058,32 +1058,30 @@ a.button[href*="buymeacoffee"] { display: none; }
 <script>
 window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/Brussels"], "currency": "EUR"}}, "plans": [["be/fluvius-antwerpen", "Fluvius Antwerpen"], ["be/fluvius-halle-vilvoorde", "Fluvius Halle-Vilvoorde"], ["be/fluvius-imewo", "Fluvius Imewo"], ["be/fluvius-kempen", "Fluvius Kempen"], ["be/fluvius-limburg", "Fluvius Limburg"], ["be/fluvius-midden-vlaanderen", "Fluvius Midden-Vlaanderen"], ["be/fluvius-west", "Fluvius West"], ["be/fluvius-zenne-dijle", "Fluvius Zenne-Dijle"]]}};
 // ---------------------------------------------------------------------------------------------------------------------
-// Demo: de pagina tonen met voorbeeldgegevens, zonder eerst de setup te doen. Te openen met de knop in de setup of in
-// Instellingen, of met http://tesla.local/?demo. "Demo afsluiten" gaat terug naar het echte bordje.
+// Demo: de pagina met voorbeeldgegevens, op https://cgilis.github.io/tesla-charge/ en niet op het bordje. Dit vervangt
+// fetch() en EventSource door een bordje dat alleen in deze browser bestaat: geen echt bordje, auto of omvormer.
 //
-// De workflow plakt dit vóór web_ui.js van de scheduler: in de demo vervangt het fetch() en EventSource door een bordje
-// dat alleen in deze browser bestaat. Het echte bordje, de auto en de omvormer krijgen niets; alleen de lijst met landen
-// en netbeheerders (GET /settings/options) wordt gelezen. Een andere telefoon of tab ziet gewoon de echte pagina.
-//
-// Zonder bordje: web/demopagina.py maakt van dezelfde bestanden één losse webpagina, die altijd in de demo staat.
+// web/demopagina.py plakt dit vóór web_ui.js van de scheduler in één losse webpagina; de workflow zet ze online bij elke
+// release. De knoppen op het bordje openen ze met ?terug=<adres van het bordje>, waar "Demo afsluiten" naartoe gaat.
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
-  const los = window.p1Demopagina; // { opties }: de losse webpagina, zonder bordje
-  const actief = Boolean(los) || new URLSearchParams(location.search).has("demo");
-  window.p1Demo = {
-    actief,
-    start: () => location.assign("/?demo"),
-    stop: () => location.assign("/"),
-  };
-  if (!actief) return;
+  const los = window.p1Demopagina; // { opties }
   document.documentElement.classList.add("p1-demo");
-  if (los) {
-    document.documentElement.classList.add("p1-los");
-    window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+  window.confirm = () => true; // een ingebedde pagina mag geen vensters tonen
+
+  // Alleen terug naar een bordje op het eigen netwerk, nooit naar een ander adres dat iemand in de link zet
+  function terugAdres() {
+    try {
+      const u = new URL(new URLSearchParams(location.search).get("terug"));
+      const lokaal = /^([a-z0-9-]+\.local|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/;
+      return u.protocol === "http:" && lokaal.test(u.hostname) ? `${u.origin}/` : null;
+    } catch {
+      return null;
+    }
   }
+  const terug = terugAdres();
 
   const UUR = 3600;
-  const echt = window.fetch.bind(window);
   const nu = () => Math.floor(Date.now() / 1000);
   const twee = (n) => String(n).padStart(2, "0");
   const klok = (s) => `${twee(new Date(s * 1000).getHours())}:${twee(new Date(s * 1000).getMinutes())}`;
@@ -1261,7 +1259,7 @@ window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/B
     const url = new URL(wat instanceof Request ? wat.url : wat, "http://demo");
     const pad = decodeURIComponent(url.pathname);
     if (url.host !== "demo" && url.origin !== location.origin) return new Response("{}"); // ook geen testmelding naar ntfy
-    if (pad === "/settings/options") return los ? Response.json(los.opties) : echt("/settings/options");
+    if (pad === "/settings/options") return Response.json(los.opties);
     if (pad === "/settings") {
       if ((init.method ?? "GET") === "GET") return new Response(b.instellingen);
       b.instellingen = init.body;
@@ -1283,11 +1281,11 @@ window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/B
     balk.setAttribute("role", "region");
     balk.setAttribute("aria-label", "Demo");
     balk.innerHTML = "<span><b>Demo</b> met voorbeeldgegevens</span>";
-    if (!los) {
+    if (terug) {
       const stop = document.createElement("button");
       stop.type = "button";
       stop.textContent = "Demo afsluiten";
-      stop.addEventListener("click", window.p1Demo.stop);
+      stop.addEventListener("click", () => location.assign(terug));
       balk.append(stop);
     }
     document.body.append(balk);
@@ -2787,6 +2785,8 @@ if (new URLSearchParams(location.search).has("full")) {
 // ---------------------------------------------------------------------------------------------------------------------
 (() => {
   const REPO = "https://github.com/cgilis/tesla-charge";
+  // De demo staat online (web/demo.js); "Demo afsluiten" brengt je terug naar dit bordje
+  const openDemo = () => location.assign(`https://cgilis.github.io/tesla-charge/?terug=${encodeURIComponent(location.origin)}`);
   const $id = (id) => document.getElementById(id);
   const ent = (domain, name) => `/${domain}/${encodeURIComponent(name)}`;
   const PIEK = ent("number", "Max piek");
@@ -3199,7 +3199,7 @@ if (new URLSearchParams(location.search).has("full")) {
     demo.id = "p1-demo-open";
     demo.type = "button";
     demo.textContent = "Demo bekijken";
-    demo.addEventListener("click", window.p1Demo.start);
+    demo.addEventListener("click", openDemo);
     $id("pair-key").before(demo);
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
@@ -3455,7 +3455,7 @@ if (new URLSearchParams(location.search).has("full")) {
       demo.id = "p1-demo-setup";
       demo.type = "button";
       demo.textContent = "Eerst een demo bekijken";
-      demo.addEventListener("click", window.p1Demo.start);
+      demo.addEventListener("click", openDemo);
       opnieuw.before(demo);
     }
     opnieuw.hidden = klaar;
