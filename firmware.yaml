@@ -228,7 +228,7 @@ interval:
             id(p1_zoek_status) = 2;
             vTaskDelete(nullptr);
           }, "p1_mdns", 4096, nullptr, 1, nullptr);
-  # Meting: een eigen taak leest tijdens het laden om de 5 s de HomeWizard uit (time-out 3 s),
+  # Meting: een eigen taak leest tijdens het laden om de 5 s de HomeWizard uit (time-out 3 s), anders om de 30 s,
   # los van de scheduler en zonder de hoofdlus te blokkeren. Hier komt het resultaat binnen.
   - interval: 1s
     then:
@@ -247,9 +247,9 @@ interval:
             xTaskCreate([](void *arg) {
               Ctx *c = (Ctx *) arg;
               char url[48], body[1024];
-              for (;;) {
+              for (int beurt = 0;; beurt++) {
                 vTaskDelay(pdMS_TO_TICKS(5000));
-                if (!*c->laden || c->ip[0] == 0) continue;
+                if ((!*c->laden && beurt % 6 != 0) || c->ip[0] == 0) continue;
                 snprintf(url, sizeof(url), "http://%s/api/v1/data", c->ip);
                 esp_http_client_config_t cfg = {};
                 cfg.url = url;
@@ -276,6 +276,9 @@ interval:
             id(p1_netto_w) = watt;
             id(p1_laatste_meting) = millis();
             id(p1_regel_laadstroom).execute();
+          } else if (!laden && !std::isnan(id(p1_afname_w)) && millis() - id(p1_laatste_meting) > 90000) {
+            id(p1_afname_w) = NAN;     // geen oude meting tonen
+            id(p1_zoek_nodig) = true;  // misschien een nieuw IP: één keer opnieuw zoeken
           }
 
   # Laadpauze: de auto is gestopt omdat het huis te veel vraagt. Verder laden zodra er weer ruimte is.

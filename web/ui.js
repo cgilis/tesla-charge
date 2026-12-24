@@ -546,7 +546,7 @@
       $id("p1-grid").textContent = isNaN(afname) ? "–" : komma(afname, 2);
       $id("p1-fill").style.width = isNaN(afname) || isNaN(piek) ? "0" : `${Math.min(100, (afname / piek) * 100)}%`;
       $id("p1-meter-sub").textContent = ip.value
-        ? `HomeWizard P1 op ${ip.value}${isNaN(afname) ? " · meting alleen tijdens het laden" : ""}`
+        ? `HomeWizard P1 op ${ip.value}${isNaN(afname) ? " · nog geen meting" : ""}`
         : "HomeWizard P1 niet gevonden: zet de lokale API aan in de HomeWizard-app";
       if (velden) {
         $id("p1-peak").value = isNaN(piek) ? "" : komma(piek, 1);
