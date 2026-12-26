@@ -156,7 +156,7 @@ number:
     optimistic: true
     mode: box
 
-  # Prijsgrenzen, in cent per kWh alles inbegrepen zoals de planning (markt met btw, marge en nettarief). Ze tellen alleen
+  # Prijsgrenzen, in cent per kWh marktprijs, zoals de grafiek: zonder btw, marge en nettarief. Ze tellen alleen
   # als hun schakelaar aanstaat.
   - platform: template
     id: p1_max_prijs
@@ -166,7 +166,7 @@ number:
     min_value: -50
     max_value: 100
     step: 0.1
-    initial_value: 30
+    initial_value: 20
     restore_value: true
     optimistic: true
     mode: box
@@ -178,7 +178,7 @@ number:
     min_value: -50
     max_value: 100
     step: 0.1
-    initial_value: 10
+    initial_value: 5
     restore_value: true
     optimistic: true
     mode: box
@@ -436,7 +436,7 @@ interval:
             auto van = ESPTime::from_epoch_local(w.start), tot = ESPTime::from_epoch_local(w.end);
             char buf[64];
             snprintf(buf, sizeof(buf), "%s%02d/%02d %02d:%02d-%02d:%02d %.1fc", plan.empty() ? "" : ", ", van.day_of_month, van.month,
-                     van.hour, van.minute, tot.hour, tot.minute, w.avg_price * 100);
+                     van.hour, van.minute, tot.hour, tot.minute, w.market_price * 100);
             plan += buf;
           }
           // De planning schuift elk kwartier op terwijl de auto laadt: dan staat het begin in de samenvatting.
@@ -468,7 +468,7 @@ interval:
               for (auto *s : App.get_sensors())
                 if (s->get_name() == "Battery" && s->has_state()) soc = s->state;
               b.regel(nu, "Kwartier: " + logboek::kwartier.sluit() + ", batterij auto " + getal("%.0f%%", soc) + ", prijs " +
-                              getal("%.1f c", id(scheduler_id).controller().total_at(kwart * 900) * 100) +
+                              getal("%.1f c", id(scheduler_id).controller().market_at(kwart * 900) * 100) +
                               (id(p1_batterij_vast).state ? ", thuisbatterij levert " + getal("%.0f W", id(p1_batterij_w)) : ""));
             }
             kwart = k;
@@ -728,7 +728,7 @@ text_sensor:
     id: p1_laadpauze
     name: "Laadpauze"
     update_interval: never
-  # Voor de kaart Prijsgrenzen, in c/kWh alles inbegrepen: "<nu>;<laagste>;<hoogste>;<1 = laadt nu automatisch>" over de
+  # Voor de kaart Prijsgrenzen, in c/kWh marktprijs: "<nu>;<laagste>;<hoogste>;<1 = laadt nu automatisch>" over de
   # prijzen die al bekend zijn. Leeg zonder prijs voor nu.
   - platform: template
     id: p1_prijsgrenzen
@@ -739,11 +739,11 @@ text_sensor:
       if (!t.is_valid()) return {""};
       auto &c = id(scheduler_id).controller();
       const int64_t now = t.timestamp;
-      const float nu = c.total_at(now);
+      const float nu = c.market_at(now);
       if (std::isnan(nu)) return {""};
       float laag = nu, hoog = nu;
       for (int64_t s = now; s < c.prices.known_until(now); s += 900) {
-        const float p = c.total_at(s);
+        const float p = c.market_at(s);
         laag = std::min(laag, p);
         hoog = std::max(hoog, p);
       }

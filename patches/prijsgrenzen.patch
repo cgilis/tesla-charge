@@ -1,5 +1,5 @@
 diff --git a/scheduler/charger.h b/scheduler/charger.h
-index d36a116..5d1d9ba 100644
+index d36a116..c420bd6 100644
 --- a/scheduler/charger.h
 +++ b/scheduler/charger.h
 @@ -75,7 +75,10 @@ class Controller {
@@ -14,7 +14,7 @@ index d36a116..5d1d9ba 100644
    // Settings saved with other values (deletes_schedule() in settings.h): a schedule goes, as with stop_charging(),
    // while charging now stays.
    void delete_schedule() {
-@@ -86,7 +89,30 @@ class Controller {
+@@ -86,7 +89,27 @@ class Controller {
    void reset_savings() { savings = Savings{}; }
    // What the buttons chose, for the board to keep across a restart (see Hold).
    int held_mode() const { return static_cast<int>(hold_); }
@@ -23,7 +23,7 @@ index d36a116..5d1d9ba 100644
 +    hold_ = mode == 1 ? Hold::NOW : mode == 2 ? Hold::NONE : Hold::SCHEDULE;
 +    auto_declined_ = false;
 +  }
-+  // Tesla Charge: the price limits (see Settings), per kWh at total prices, NaN for none.
++  // Tesla Charge: the price limits (see Settings), per kWh at market prices, NaN for none.
 +  // Returns whether they changed.
 +  bool set_price_limits(float max_price, float auto_price) {
 +    const auto same = [](float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); };
@@ -38,15 +38,12 @@ index d36a116..5d1d9ba 100644
 +  void suspend_auto(bool suspended) { auto_suspended_ = suspended; }
 +  // Tesla Charge: whether a low price charges the car now, without a schedule.
 +  bool auto_charging() const { return auto_now_; }
-+  // Tesla Charge: the total price of the quarter-hour of `t`, NaN without one.
-+  float total_at(int64_t t) const {
-+    const auto spot = prices.get(floor_to_slot(t));
-+    return spot ? total_price(*spot, floor_to_slot(t), tariff_, standard_offset_) : NAN;
-+  }
++  // Tesla Charge: the market price of the quarter-hour of `t`, NaN without one.
++  float market_at(int64_t t) const { return prices.get(floor_to_slot(t)).value_or(NAN); }
    // Recompute the schedule on the next tick (new prices or Ready by).
    void reschedule() { reschedule_ = true; }
    // Whether to download prices now, which counts as a try: every 5 minutes while some of today's prices are missing,
-@@ -111,7 +137,11 @@ class Controller {
+@@ -111,7 +134,10 @@ class Controller {
      reschedule_ = true;
    }
  
@@ -54,25 +51,24 @@ index d36a116..5d1d9ba 100644
 +  Decision tick(const CarState &car, Settings settings) {
 +    settings.max_price = max_price_;
 +    settings.auto_price = auto_price_;
-+    standard_offset_ = settings.standard_offset;
 +    auto_now_ = false;
      Decision d = decide_(car, settings);
      notify_(car.now, settings, d);
      if (d.mode.empty())
-@@ -148,6 +178,12 @@ class Controller {
+@@ -148,6 +174,12 @@ class Controller {
      if (!market_)  // as far ahead as market prices go, so the page offers the same times for Ready by
        for (int64_t t = start_of_delivery_day(now); t < end_of_next_delivery_day(now); t += SLOT_SECONDS)
          prices.set(t, 0.0f);
 +    // Tesla Charge: this quarter-hour against the limits. Without a price, it may be too dear.
-+    const float total = total_at(now), next_total = total_at(now + SLOT_SECONDS);
-+    too_dear_ = !std::isnan(max_price_) && (std::isnan(total) || settings.too_dear(total));
-+    cheap_ = settings.cheap(total);
-+    if (!cheap_ && !std::isnan(total))
++    const float market = market_at(now), next_market = market_at(now + SLOT_SECONDS);
++    too_dear_ = !std::isnan(max_price_) && (std::isnan(market) || settings.too_dear(market));
++    cheap_ = settings.cheap(market);
++    if (!cheap_ && !std::isnan(market))
 +      auto_declined_ = false;  // the next low price starts it again
      const bool charging = observe_(car, now);
      d.save_savings = counter_.count(savings, now, car.charging_state == "Charging", car.power_kw,
                                      stay_ != Stay::UNKNOWN ? std::optional<bool>(plugged_() && !full_()) : std::nullopt,
-@@ -181,6 +217,21 @@ class Controller {
+@@ -181,6 +213,21 @@ class Controller {
      } else if (hold_ == Hold::NONE) {
        want_charge = false;
        d.status = "No schedule";
@@ -86,7 +82,7 @@ index d36a116..5d1d9ba 100644
 +      }
 +      // As with a window, no start in the last 2 minutes of the low price.
 +      if (auto_wanted_() && !charged_() &&
-+          (charging || settings.cheap(next_total) || scheduled_slot_ + SLOT_SECONDS - now >= COMMAND_GAP)) {
++          (charging || settings.cheap(next_market) || scheduled_slot_ + SLOT_SECONDS - now >= COMMAND_GAP)) {
 +        want_charge = auto_now_ = true;
 +        d.status = "Charging";
 +        d.mode = "now";  // for the page: Stop charging
@@ -94,18 +90,18 @@ index d36a116..5d1d9ba 100644
      } else if (!battery_known_()) {
        if (battery_unknown_since_ == 0)
          battery_unknown_since_ = now;
-@@ -213,6 +264,10 @@ class Controller {
+@@ -213,6 +260,10 @@ class Controller {
          d.warning = text;
        }
      }
 +    if (hold_ != Hold::NOW && want_charge && too_dear_) {  // Tesla Charge: also without prices or a battery level
 +      want_charge = fallback = false;
-+      d.status = std::isnan(total) ? "Waiting for prices" : "Price above maximum";
++      d.status = std::isnan(market) ? "Waiting for prices" : "Price above maximum";
 +    }
      if (want_charge && charged_()) {
        d.status = "Charged";
        return d;
-@@ -283,7 +338,7 @@ class Controller {
+@@ -283,7 +334,7 @@ class Controller {
        // A Tesla starts by itself when plugged in, and when a higher limit resumes a finished charge (after
        // Stop charging, that's the app's start).
        const bool auto_start = now - plugged_since_ < 3 * 60 || (hold_ != Hold::NONE && now - limit_raised_at_ < 3 * 60);
@@ -114,7 +110,7 @@ index d36a116..5d1d9ba 100644
          notify_car_start_ = hold_ != Hold::NOW;  // once per hold: from the car or the Tesla app
          hold_ = Hold::NOW;                       // leave it alone until unplugged
        }
-@@ -372,7 +427,9 @@ class Controller {
+@@ -372,7 +423,9 @@ class Controller {
        return;
      }
      if (schedule_.windows.empty()) {
@@ -125,7 +121,13 @@ index d36a116..5d1d9ba 100644
        return;
      }
      int windows = 0;
-@@ -385,7 +442,8 @@ class Controller {
+@@ -380,12 +433,13 @@ class Controller {
+       windows += !w.spare();
+     char text[128];
+     std::snprintf(text, sizeof(text), "%.0f to %.0f%% by %s; avg %.3f %s/kWh over %d window(s)", soc_, limit_,
+-                  format_day_hhmm(deadline_(now, settings), settings.standard_offset).c_str(), schedule_.avg_price,
++                  format_day_hhmm(deadline_(now, settings), settings.standard_offset).c_str(), schedule_.avg_market,
+                   settings.currency, windows);
      n.title = "Tesla schedule created";
      n.message = text;
      if (schedule_.soc_at_end < limit_ - FULL_WITHIN)
@@ -135,7 +137,7 @@ index d36a116..5d1d9ba 100644
      if (!d.warning.empty()) {  // it still charges: Delete schedule on the page, which a tap opens, stops it
        n.title = "Tesla schedule above warning price";
        n.warning = true;
-@@ -444,7 +502,10 @@ class Controller {
+@@ -444,7 +498,10 @@ class Controller {
      for (const Window &w : schedule_.windows)
        if (w.start > now)
          return "Charges at " + format_when(w.start, now, standard_offset);
@@ -147,7 +149,7 @@ index d36a116..5d1d9ba 100644
    }
  
    bool battery_known_() const { return !std::isnan(soc_) && !std::isnan(limit_); }
-@@ -460,6 +521,18 @@ class Controller {
+@@ -460,6 +517,17 @@ class Controller {
    // Whether the schedule charges in the quarter-hour it was made for (always without prices or battery level).
    bool in_schedule_() const { return !schedule_.valid || schedule_.contains(scheduled_slot_); }
  
@@ -158,7 +160,6 @@ index d36a116..5d1d9ba 100644
 +
 +  // Tesla Charge: the price limits, and how this quarter-hour compares
 +  float max_price_ = NAN, auto_price_ = NAN;
-+  int32_t standard_offset_ = 0;
 +  bool too_dear_ = false, cheap_ = false, auto_now_ = false;
 +  bool auto_suspended_ = false;
 +  bool auto_declined_ = false;  // stopped by hand, until the low price is over
@@ -167,39 +168,103 @@ index d36a116..5d1d9ba 100644
    Tariff tariff_;
    float soc_ = NAN;
 diff --git a/scheduler/schedule.h b/scheduler/schedule.h
-index cbb62b5..851d677 100644
+index cbb62b5..1a8bc62 100644
 --- a/scheduler/schedule.h
 +++ b/scheduler/schedule.h
 @@ -45,6 +45,13 @@ struct Settings {
    int32_t standard_offset = VILNIUS_STANDARD_OFFSET;
    const char *currency = "EUR";  // of the market prices and the tariff
    float warning_price = 0.0f;    // per kWh at total prices: a schedule that averages it or more warns; 0 never
-+  // Tesla Charge: price limits per kWh at total prices, NaN for none. Dearer than max_price is never scheduled. Cheaper
++  // Tesla Charge: price limits per kWh at market prices, as in the page's graph, NaN for none. Dearer than max_price is never scheduled. Cheaper
 +  // than auto_price charges the car without a schedule; a schedule takes the cheapest quarter-hours regardless.
 +  float max_price = NAN;
 +  float auto_price = NAN;
 +
-+  bool too_dear(float total) const { return total > max_price; }  // false without a limit
-+  bool cheap(float total) const { return total < auto_price && !too_dear(total); }
++  bool too_dear(float market) const { return market > max_price; }  // false without a limit
++  bool cheap(float market) const { return market < auto_price && !too_dear(market); }
  };
  
  struct ScheduleRequest {
-@@ -72,6 +79,7 @@ struct Schedule {
+@@ -63,6 +70,7 @@ struct Window {
+   float energy_kwh = 0;   // expected from the grid
+   float cost = 0;         // what energy_kwh costs
+   float avg_price = NAN;  // per kWh: cost / energy_kwh, or its slots' plain average when it takes no energy
++  float market_price = NAN;  // Tesla Charge: the same at market prices, for the page
+ 
+   // Holds only the buffer: the car should be full before it.
+   bool spare() const { return energy_kwh < 0.05f; }
+@@ -72,8 +80,10 @@ struct Schedule {
    bool valid = false;      // false when this quarter-hour has no price
    int needed_slots = 0;    // to reach the limit, plus the buffer
    int unpriced_slots = 0;  // the last ones before the deadline, whose prices aren't out yet
 +  int dear_slots = 0;      // Tesla Charge: wanted, but above the maximum price
    std::vector<Window> windows;
    float avg_price = NAN;   // per kWh at total prices (see total_price()) for the energy the car is expected to take
++  float avg_market = NAN;  // Tesla Charge: avg_price at market prices
    float soc_at_end = NAN;  // the battery level after the windows, in %
-@@ -109,6 +117,10 @@ inline Schedule make_schedule(const PriceTable &prices, const ScheduleRequest &r
+ 
+   bool contains(int64_t t) const {
+@@ -107,9 +117,16 @@ inline Schedule make_schedule(const PriceTable &prices, const ScheduleRequest &r
+   // stops at the limit: the last slot is often only partly used, or spare (the buffer). A later window that would
+   // start with the car within FULL_WITHIN of the limit is spare too, as are the rest: the board starts no charge there.
    float soc = request.soc, energy_kwh = 0, cost = 0;
++  float window_market = 0, market_cost = 0;  // Tesla Charge: the cost at market prices
    bool full = false;
    for (int i : cheapest_slots(totals, buy)) {
-+    if (request.settings.too_dear(totals[i])) {
+     const int64_t start = first + i * SLOT_SECONDS;
++    // NOLINTNEXTLINE(bugprone-unchecked-optional-access,clang-analyzer-core.CallAndMessage)
++    const float market = *prices.get(start);
++    if (request.settings.too_dear(market)) {
 +      ++schedule.dear_slots;
 +      continue;
 +    }
-     const int64_t start = first + i * SLOT_SECONDS;
      const bool new_window = schedule.windows.empty() || schedule.windows.back().end != start;
      full = full || (new_window && start > request.now && soc >= request.limit - FULL_WITHIN);
+     const float hours = static_cast<float>(start + SLOT_SECONDS - std::max(start, request.now)) / 3600.0f;
+@@ -120,32 +137,43 @@ inline Schedule make_schedule(const PriceTable &prices, const ScheduleRequest &r
+     energy_kwh += grid_kwh;
+     cost += grid_kwh * totals[i];
+     if (new_window)
+-      schedule.windows.push_back({start, start});
++      schedule.windows.push_back({start, start}), window_market = 0;
+     Window &w = schedule.windows.back();
+     w.end = start + SLOT_SECONDS;
+     w.energy_kwh += grid_kwh;
+     w.cost += grid_kwh * totals[i];
++    window_market += grid_kwh * market;
++    market_cost += grid_kwh * market;
++    if (!w.spare())
++      w.market_price = window_market / w.energy_kwh;
+   }
+   for (Window &w : schedule.windows) {
+     const auto begin = totals.begin() + (w.start - first) / SLOT_SECONDS;
+     const int64_t count = (w.end - w.start) / SLOT_SECONDS;
+     w.avg_price = w.energy_kwh > 0 ? w.cost / w.energy_kwh
+                                    : std::accumulate(begin, begin + count, 0.0f) / static_cast<float>(count);
++    if (w.spare()) {
++      w.market_price = 0;
++      for (int64_t t = w.start; t < w.end; t += SLOT_SECONDS)
++        // NOLINTNEXTLINE(bugprone-unchecked-optional-access,clang-analyzer-core.CallAndMessage)
++        w.market_price += *prices.get(t) / static_cast<float>(count);
++    }
+   }
++  schedule.avg_market = market_cost / energy_kwh;
+   schedule.avg_price = cost / energy_kwh;  // NaN (0 / 0) when the car takes nothing
+   schedule.soc_at_end = soc;
+   return schedule;
+ }
+ 
+ // The schedule's windows for the web page: "<currency>;<start>,<end>,<price per kWh>[,spare];...", in UTC seconds with
+-// each window's price (see Window::avg_price), marked spare when the car shouldn't need it. For example
++// each window's market price (Tesla Charge: see Window::market_price), marked spare when the car shouldn't need it. For example
+ // "EUR;1790463600,1790466300,0.203;1790467200,1790468100,0.211,spare". Just the currency without windows.
+ inline std::string format_windows(const Schedule &schedule, const char *currency) {
+   std::string text = currency;
+   char part[64];
+   for (const Window &w : schedule.windows) {
+     std::snprintf(part, sizeof(part), ";%lld,%lld,%.3f%s", static_cast<long long>(w.start),
+-                  static_cast<long long>(w.end), w.avg_price, w.spare() ? ",spare" : "");
++                  static_cast<long long>(w.end), w.market_price, w.spare() ? ",spare" : "");
+     text += part;
+   }
+   return text;

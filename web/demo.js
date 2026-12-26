@@ -30,21 +30,20 @@
   // Marktprijs in c/kWh per uur van de dag: 's nachts laag, 's middags zon, 's avonds duur.
   const DAG = [9.1, 8.4, 7.9, 7.6, 7.8, 8.9, 12.4, 15.8, 16.2, 12.7, 8.8, 5.9, 4.2, 3.6, 4.4, 7.1, 11.9, 17.6, 21.3, 20.4, 16.8, 13.5, 11.2, 10.1];
   const prijs = (s) => DAG[new Date(s * 1000).getHours()] + (new Date(s * 1000).getDate() % 3) * 0.6;
-  const totaal = (s) => (prijs(s) + 1) * 1.06 + 11; // met marge, btw en nettarief, in cent
-  const alles = (s) => (totaal(s) / 100).toFixed(3);
+  const euro = (s) => (prijs(s) / 100).toFixed(3);
 
   const b = {
     batterij: 46, limiet: 80, klaarOm: "07:00:00", eenmalig: "2000-01-01 00:00:00", stand: "schedule", vensters: [],
     laadt: false, pauze: false, huis: 0.9, auto: 0, piek: 5, ip: "192.168.1.20", perUur: true, vast: true, start: Date.now(),
-    maxAan: false, max: 30, autoAan: false, onder: 18, gestopt: false,
+    maxAan: false, max: 15, autoAan: false, onder: 6, gestopt: false,
     besparing: "EUR;245000,4165,5390,6370;2650000,47700,60950,71550",
     instellingen:
       "market:\n  area: BE\n  margin: 0.01\n  vat: 0.06\ngrid:\n  plan: be/fluvius-imewo\n" +
       "tesla_battery_kwh: 75\ntesla_charging_kw: 11\ntesla_vin: 5YJ3E1EA6KF000000\ntimezone: Europe/Brussels\n",
   };
 
-  const teDuur = (s) => b.maxAan && totaal(s) > b.max;
-  const goedkoop = (s) => b.autoAan && totaal(s) < b.onder && !teDuur(s);
+  const teDuur = (s) => b.maxAan && prijs(s) > b.max;
+  const goedkoop = (s) => b.autoAan && prijs(s) < b.onder && !teDuur(s);
   const autoNu = () => b.stand === "none" && goedkoop(nu()) && !b.gestopt && b.batterij < b.limiet;
 
   // De goedkoopste uren tot Klaar om, aaneengesloten uren samen in één venster. Zoals het bordje: nooit boven de max prijs.
@@ -61,7 +60,7 @@
     const uren = [];
     for (let s = eerste; s + UUR <= einde; s += UUR) uren.push(s);
     if (nodig > 0 && !uren.length) uren.push(eerste);
-    const gekozen = uren.sort((x, y) => totaal(x) - totaal(y) || x - y).slice(0, Math.max(0, nodig)).filter((s) => !teDuur(s)).sort((x, y) => x - y);
+    const gekozen = uren.sort((x, y) => prijs(x) - prijs(y) || x - y).slice(0, Math.max(0, nodig)).filter((s) => !teDuur(s)).sort((x, y) => x - y);
     b.vensters = [];
     for (const s of gekozen) {
       const vorig = b.vensters.at(-1);
@@ -89,21 +88,21 @@
     overmorgen.setHours(48, 0, 0, 0);
     const reeks = [];
     for (let s = h0; s < overmorgen / 1000; s += UUR) reeks.push(prijs(s).toFixed(1));
-    const bekend = reeks.map((_, i) => totaal(h0 + i * UUR));
+    const bekend = reeks.map((_, i) => prijs(h0 + i * UUR));
     const grens = [Math.min(...bekend), Math.max(...bekend)];
     const gepland = b.stand === "schedule" && !b.pauze ? b.vensters.filter((v) => v[1] > nu()) : [];
     const lijst = {
       "text_sensor/Charging status": status(),
       "text_sensor/Laadpauze": b.pauze ? "1" : "0",
       "text_sensor/Charging mode": b.pauze ? "none" : autoNu() ? "now" : b.stand,
-      "text_sensor/Charge windows": gepland.length ? `EUR;${gepland.map(([s, e]) => `${s},${e},${alles(s)}`).join(";")}` : "",
+      "text_sensor/Charge windows": gepland.length ? `EUR;${gepland.map(([s, e]) => `${s},${e},${euro(s)}`).join(";")}` : "",
       "text_sensor/Price warning": "",
       "text_sensor/Prices until": String(overmorgen / 1000),
       "text_sensor/Savings": b.besparing,
       "text_sensor/Release": "demo",
       "text_sensor/Charging": b.laadt ? "Charging" : b.batterij >= b.limiet ? "Complete" : "Stopped",
       "text_sensor/Uurprijzen": `${h0};${reeks.join(",")}`,
-      "text_sensor/Prijsgrenzen": [nu(), ...grens].map((x, i) => (i ? x : totaal(x)).toFixed(1)).join(";") + (autoNu() && b.laadt ? ";1" : ";0"),
+      "text_sensor/Prijsgrenzen": [nu(), ...grens].map((x, i) => (i ? x : prijs(x)).toFixed(1)).join(";") + (autoNu() && b.laadt ? ";1" : ";0"),
       "text_sensor/Solis": b.vast ? `${b.laadt ? 4 : 3};192.168.1.40;64;0;${b.laadt ? "0.0" : "25.0"}` : "0;0.0.0.0;-1;0;-0.1",
       "sensor/WiFi Signal": [-58, "dBm"],
       "sensor/BLE Signal": [-62, "dBm"],
@@ -141,11 +140,11 @@
       "22:41:05 Stekker: in",
       "22:41:05 Auto: Stopped",
       "22:41:10 Status: Charges at 23:00",
-      `22:41:10 Planning: ${dag} 23:00-23:45 23.9c`,
-      "22:45:00 Kwartier: net gem 0.61 kW, max 0.94 kW, batterij auto 46%, prijs 24.0 c",
+      `22:41:10 Planning: ${dag} 23:00-23:45 10.1c`,
+      "22:45:00 Kwartier: net gem 0.61 kW, max 0.94 kW, batterij auto 46%, prijs 11.2 c",
       "23:00:05 > Start charging (Starting)",
       "23:00:25 Auto: Charging",
-      "23:15:00 Kwartier: net gem 4.62 kW, max 4.98 kW, auto 5-6 A, batterij auto 47%, prijs 23.9 c",
+      "23:15:00 Kwartier: net gem 4.62 kW, max 4.98 kW, auto 5-6 A, batterij auto 47%, prijs 10.1 c",
       "23:21:35 > Afname 6.31 kW met de auto op 5 A: laadpauze",
       "23:21:35 Laadpauze: ja",
       "23:21:40 Auto: Stopped",

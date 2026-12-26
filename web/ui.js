@@ -206,8 +206,10 @@
   const dagen = (s) =>
     s.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow)\b/g, (d) => DAGEN_LANG[d])
       .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
+  // Een prijs die alleen staat, is die van een venster in de planning: in cent, zoals de grafiek en de prijsgrenzen.
   const geld = (s) =>
-    s.replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+    s.replace(/^(-?\d+\.\d{3})[\u00a0 ]EUR\/kWh$/, (_, p) => `${(Number(p) * 100).toFixed(1).replace(".", ",")}\u00a0c/kWh`)
+      .replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
   const eenheid = (e) =>
     e.replace("EUR with VAT per kWh", "€ incl. btw per kWh").replace(", without grid fees", ", zonder nettarieven");
   const PATRONEN = [
@@ -317,7 +319,7 @@
     prijzen.hidden = true;
     prijzen.innerHTML =
       '<div class="title">Prijs per uur<span class="p1-legend"><span><i style="background:var(--green)"></i>laden</span><span><i style="background:var(--purple)"></i>duur</span></span></div>' +
-      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
+      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder btw en kosten</p><div id="p1-bars"></div><div id="p1-axis"></div>';
     $id("status-card").after(prijzen);
 
     // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
@@ -365,7 +367,7 @@
       '<div class="title">Prijsgrenzen</div><p class="p1-sub" id="p1-limits-sub">Prijzen ophalen …</p>' +
       PRIJSGRENZEN.map(grensRij).join("") +
       '<p class="note" id="p1-limits-note" role="status"></p>' +
-      '<p class="note">Deze prijzen zijn met btw, marge en nettarief, zoals in de planning. De grafiek toont alleen de marktprijs.</p>';
+      '<p class="note">Dit zijn marktprijzen, zoals in de grafiek en de planning: zonder btw, marge en nettarief.</p>';
     piek.before(grenzen);
     for (const g of PRIJSGRENZEN) {
       $id(`p1-${g.id}-switch`).addEventListener("click", (e) =>
@@ -569,7 +571,7 @@
     for (const b of document.querySelectorAll(".p1-seg button"))
       b.setAttribute("aria-checked", String(b.dataset.optie === optie));
     const sub = $id("p1-prices-sub");
-    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder nettarief" : "Marktprijs, uurgemiddelde van de kwartieren, zonder nettarief";
+    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder btw en kosten" : "Marktprijs, uurgemiddelde van de kwartieren, zonder btw en kosten";
   }
   const laadAfrekening = () =>
     get(PER_UUR).then((j) => toonAfrekening(j.value === true || j.state === "ON" ? "Per uur" : "Per kwartier")).catch(() => {});
