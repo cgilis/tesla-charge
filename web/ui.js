@@ -5,6 +5,7 @@
 // - Nederlandse teksten: vertaalt de Engelse teksten van de scheduler terwijl de pagina ze tekent.
 // - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
 // - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
+// - Prijsgrenzen: nooit laden boven een prijs, altijd laden onder een prijs.
 // - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
 // - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
 // - Demo (web/demo.js): een knop in de setup en in Instellingen.
@@ -25,6 +26,7 @@
   const VENSTERS = ent("text_sensor", "Charge windows");
   const BATTERIJ = ent("switch", "Batterij vasthouden");
   const SOLIS = ent("text_sensor", "Solis");
+  const GRENZEN = ent("text_sensor", "Prijsgrenzen");
   const LAADPAUZE = ent("text_sensor", "Laadpauze");
   const PAUZE_STOPPEN = ent("button", "Laadpauze stoppen");
   const get = (url) => fetch(url).then((r) => r.json());
@@ -153,6 +155,7 @@
     Starting: "Begint te laden",
     "Waiting for prices": "Wacht op prijzen",
     Waiting: "Wacht",
+    "Price above maximum": "Prijs boven je maximum",
     // meldingen onderaan
     "Charging now until you unplug": "Laadt nu tot je de stekker uittrekt",
     "Make or type a topic first": "Maak of typ eerst een onderwerp",
@@ -244,7 +247,7 @@
     if (uit === undefined) uit = geld(dagen(kern));
     return uit === kern ? tekst : tekst.replace(kern, uit);
   }
-  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery";
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery, #p1-limits";
   function vertaalKnoop(n) {
     if (n.nodeType === Node.TEXT_NODE) {
       const p = n.parentElement;
@@ -350,6 +353,27 @@
       '<button id="p1-open">Piek wijzigen</button>';
     settings.before(piek);
 
+    // Prijsgrenzen, voor Piekbegrenzing. Alles wordt meteen bewaard.
+    const grenzen = document.createElement("section");
+    grenzen.id = "p1-limits";
+    grenzen.className = "card";
+    const grensRij = (g) =>
+      `<div class="row"><span id="p1-${g.id}-label">${g.label}</span><span class="p1-grens"><input id="p1-${g.id}" inputmode="text" autocomplete="off" aria-label="${g.label}, in cent per kWh"><small>c/kWh</small>` +
+      `<button type="button" class="p1-switch" id="p1-${g.id}-switch" role="switch" aria-checked="false" aria-labelledby="p1-${g.id}-label"><i></i></button></span></div>` +
+      `<p class="note">${g.uitleg}</p>`;
+    grenzen.innerHTML =
+      '<div class="title">Prijsgrenzen</div><p class="p1-sub" id="p1-limits-sub">Prijzen ophalen …</p>' +
+      PRIJSGRENZEN.map(grensRij).join("") +
+      '<p class="note" id="p1-limits-note" role="status"></p>' +
+      '<p class="note">Deze prijzen zijn met btw, marge en nettarief, zoals in de planning. De grafiek toont alleen de marktprijs.</p>';
+    piek.before(grenzen);
+    for (const g of PRIJSGRENZEN) {
+      $id(`p1-${g.id}-switch`).addEventListener("click", (e) =>
+        bewaarGrens(g, e.currentTarget.getAttribute("aria-checked") !== "true"),
+      );
+      $id(`p1-${g.id}`).addEventListener("change", () => bewaarGrens(g));
+    }
+
     // Instellingen: Afrekening na Soort contract
     const contract = $id("set-price")?.closest(".row");
     if (contract) {
@@ -397,7 +421,7 @@
       '<div class="p1-group">Thuisbatterij</div>' +
       '<div class="row"><span>Omvormer</span><span class="p1-vast">Solis S6-EH3P10K2-H<br>stick S2-WL-ST</span></div>' +
       '<div class="row"><span id="p1-battery-label">Batterij vasthouden tijdens laden</span>' +
-      '<button type="button" id="p1-battery-switch" role="switch" aria-checked="false" aria-labelledby="p1-battery-label"><i></i></button></div>' +
+      '<button type="button" id="p1-battery-switch" class="p1-switch" role="switch" aria-checked="false" aria-labelledby="p1-battery-label"><i></i></button></div>' +
       '<p class="note">De auto laadt dan van het net en de zon, niet uit de thuisbatterij. Wordt meteen bewaard.</p>' +
       '<p class="note" id="p1-battery-status" role="status"></p>';
     $id("save-settings").before(batterij);
@@ -493,6 +517,8 @@
     laadBatterij().catch(() => {});
     setInterval(() => laadBatterij().catch(() => {}), 10000);
     setInterval(() => laadPiek(false), 10000);
+    laadGrenzen(true);
+    setInterval(() => laadGrenzen(false), 10000);
     laadPauze();
     setInterval(laadPauze, 5000);
     setInterval(laadPrijzen, 60000);
@@ -530,6 +556,62 @@
     const p = $id("p1-battery-status");
     p.textContent = TEKST[Number(status)] ?? "";
     p.classList.toggle("fout", [2, 5, 6, 7, 8].includes(Number(status)));
+  }
+
+  // --- Prijsgrenzen --------------------------------------------------------------------------------------------
+  const PRIJSGRENZEN = [
+    {
+      id: "max", label: "Nooit laden boven", getal: ent("number", "Max prijs"), schakel: ent("switch", "Max prijs aan"),
+      uitleg: "Is het tot Klaar om te duur, dan raakt de auto misschien niet vol. Kies je zelf Nu laden, dan laadt hij wel.",
+    },
+    {
+      id: "auto", label: "Altijd laden onder", getal: ent("number", "Automatisch laden onder"), schakel: ent("switch", "Automatisch laden"),
+      uitleg: "Ook zonder planning, tot aan de laadlimiet. Stopt vanzelf als de prijs weer stijgt.",
+    },
+  ];
+  const leesPrijs = (g) => {
+    const t = $id(`p1-${g.id}`).value.trim().replace(",", ".");
+    return /^-?\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 10) / 10 : NaN;
+  };
+  const staatAan = (g) => $id(`p1-${g.id}-switch`).getAttribute("aria-checked") === "true";
+
+  async function bewaarGrens(g, aan = staatAan(g)) {
+    const p = $id("p1-limits-note");
+    const fout = (tekst) => {
+      p.textContent = tekst;
+      p.classList.add("fout");
+    };
+    const [max, auto] = PRIJSGRENZEN;
+    const v = leesPrijs(g);
+    if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -50 en 100 cent.");
+    const ander = g === max ? auto : max;
+    if (aan && staatAan(ander) && !(leesPrijs(auto) < leesPrijs(max)))
+      return fout("Niet bewaard: ‘altijd laden onder’ moet lager zijn dan ‘nooit laden boven’.");
+    try {
+      await post(`${g.getal}/set?value=${v}`);
+      await post(`${g.schakel}/${aan ? "turn_on" : "turn_off"}`);
+      p.textContent = "Bewaard.";
+      p.classList.remove("fout");
+      await laadGrenzen(true);
+    } catch {
+      fout("Kon dit niet bewaren. Probeer opnieuw.");
+    }
+  }
+
+  async function laadGrenzen(velden) {
+    try {
+      if (velden)
+        for (const g of PRIJSGRENZEN) {
+          const [n, s] = await Promise.all([get(g.getal), get(g.schakel)]);
+          $id(`p1-${g.id}`).value = komma(parseFloat(n.value), 1);
+          $id(`p1-${g.id}-switch`).setAttribute("aria-checked", String(s.value === true || s.state === "ON"));
+        }
+      const [nu, laag, hoog, bezig] = String((await get(GRENZEN)).value || "").split(";").map(Number);
+      $id("p1-limits-sub").textContent =
+        laag === undefined
+          ? "Nog geen prijzen"
+          : `Nu ${komma(nu, 1)} c/kWh · tot nu bekend: ${komma(laag, 1)} tot ${komma(hoog, 1)}${bezig ? " · laadt nu automatisch" : ""}`;
+    } catch {}
   }
 
   const laadPauze = () =>

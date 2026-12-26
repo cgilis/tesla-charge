@@ -2,12 +2,11 @@
 # Bouwt op github.com/zygimantas/esphome-tesla-ble-scheduler (AGPL-3.0).
 # Releases van deze repo bouwt GitHub Actions; het bordje haalt ze zelf binnen (knop Update).
 external_components:
+  # De scheduler met patches/prijsgrenzen.patch erop. De workflow haalt versie ${version} op in upstream/ en past de patch toe.
   - components: [scheduler]
     source:
-      path: .
-      ref: ${version}
-      type: git
-      url: https://github.com/zygimantas/esphome-tesla-ble-scheduler
+      type: local
+      path: upstream
 
 packages:
   device: github://zygimantas/esphome-tesla-ble-scheduler/device.yaml@${version}
@@ -102,6 +101,33 @@ number:
     optimistic: true
     mode: box
 
+  # Prijsgrenzen, in cent per kWh alles inbegrepen zoals de planning (markt met btw, marge en nettarief). Ze tellen alleen
+  # als hun schakelaar aanstaat.
+  - platform: template
+    id: p1_max_prijs
+    name: "Max prijs"
+    unit_of_measurement: c/kWh
+    icon: mdi:cash-remove
+    min_value: -50
+    max_value: 100
+    step: 0.1
+    initial_value: 30
+    restore_value: true
+    optimistic: true
+    mode: box
+  - platform: template
+    id: p1_auto_prijs
+    name: "Automatisch laden onder"
+    unit_of_measurement: c/kWh
+    icon: mdi:cash-check
+    min_value: -50
+    max_value: 100
+    step: 0.1
+    initial_value: 10
+    restore_value: true
+    optimistic: true
+    mode: box
+
 sensor:
   - platform: template
     id: p1_huis_vermogen_sensor
@@ -181,6 +207,15 @@ interval:
             i = j;
           }
           if (veranderd) c.reschedule();
+  # Prijsgrenzen doorgeven aan de planner. Tijdens een laadpauze start een lage prijs niets.
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto &c = id(scheduler_id).controller();
+          c.suspend_auto(id(p1_pauze_mode) >= 0 || piek::laadpauze.bezig());
+          if (c.set_price_limits(id(p1_max_prijs_aan).state ? id(p1_max_prijs).state / 100.0f : NAN,
+                                 id(p1_auto_laden).state ? id(p1_auto_prijs).state / 100.0f : NAN))
+            id(scheduler_id).update();
   # HomeWizard zoeken via mDNS (_hwenergy._tcp, product HWE-P1), in een eigen taak zodat
   # Bluetooth niet stilvalt. Bij opstart zonder IP, op de knop, en als de meter niet antwoordt.
   - interval: 2s
@@ -307,6 +342,7 @@ interval:
           }
           if (a != piek::Actie::HERVAT) return;
           ESP_LOGI("p1", "Laadpauze voorbij: weer ruimte onder de max piek");
+          c.suspend_auto(false);
           c.restore_mode(id(p1_pauze_mode));
           c.reschedule();
           id(p1_pauze_mode) = -1;
@@ -453,10 +489,11 @@ script:
           id(p1_auto_min_w) = 5 * 230.0f * fasen;
           if (piek::laadpauze.laadt(t, id(p1_netto_w), nu <= 5 && doel <= 5, id(p1_max_piek_instelling).state * 1000.0f) ==
                   piek::Actie::PAUZEER &&
-              c.held_mode() != 2) {
+              (c.held_mode() != 2 || c.auto_charging())) {
             ESP_LOGI("p1", "Afname %.2f kW met de auto op 5 A: laadpauze", afname / 1000.0f);
             id(p1_pauze_mode) = c.held_mode();
             piek::laadpauze.begin(t);
+            c.suspend_auto(true);
             c.stop_charging();
             id(scheduler_id).update();
             return;
@@ -504,6 +541,16 @@ switch:
           auto &c = id(scheduler_id).controller();
           c.prices.drop_before(std::numeric_limits<int64_t>::max());
           c.reschedule();
+  - platform: template
+    id: p1_max_prijs_aan
+    name: "Max prijs aan"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: p1_auto_laden
+    name: "Automatisch laden"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
   # Thuisbatterij niet laten ontladen terwijl de auto laadt (solis.h). Uit: het bordje raakt de omvormer niet aan.
   - platform: template
     id: p1_batterij_vast
@@ -523,6 +570,28 @@ text_sensor:
     id: p1_laadpauze
     name: "Laadpauze"
     update_interval: never
+  # Voor de kaart Prijsgrenzen, in c/kWh alles inbegrepen: "<nu>;<laagste>;<hoogste>;<1 = laadt nu automatisch>" over de
+  # prijzen die al bekend zijn. Leeg zonder prijs voor nu.
+  - platform: template
+    id: p1_prijsgrenzen
+    name: "Prijsgrenzen"
+    update_interval: 10s
+    lambda: |-
+      auto t = id(sntp_time).now();
+      if (!t.is_valid()) return {""};
+      auto &c = id(scheduler_id).controller();
+      const int64_t now = t.timestamp;
+      const float nu = c.total_at(now);
+      if (std::isnan(nu)) return {""};
+      float laag = nu, hoog = nu;
+      for (int64_t s = now; s < c.prices.known_until(now); s += 900) {
+        const float p = c.total_at(s);
+        laag = std::min(laag, p);
+        hoog = std::max(hoog, p);
+      }
+      char buf[48];
+      snprintf(buf, sizeof(buf), "%.1f;%.1f;%.1f;%d", nu * 100, laag * 100, hoog * 100, c.auto_charging() ? 1 : 0);
+      return {buf};
   # De marktprijs per uur voor de grafiek op de pagina: "<start van dit uur, UTC>;<c/kWh>,<c/kWh>,..."
   - platform: template
     id: p1_uurprijzen
