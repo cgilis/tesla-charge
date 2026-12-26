@@ -33,6 +33,19 @@ jobs:
       - name: Test van de laadpauze
         run: g++ -std=c++17 -Wall -Wextra -Werror test/piek_test.cpp -o /tmp/piek_test && /tmp/piek_test
 
+      - name: Scheduler ophalen en aanpassen
+        run: |
+          upstream_ref=$(sed -n 's/^  version: \(v[0-9.]*\).*/\1/p' firmware.yaml)
+          git clone -q --depth 1 -b "$upstream_ref" https://github.com/zygimantas/esphome-tesla-ble-scheduler upstream
+          git -C upstream apply --verbose ../patches/prijsgrenzen.patch
+
+      - name: Test van de prijsgrenzen
+        run: |
+          git clone -q --depth 1 -b v7.4.2 https://github.com/bblanchon/ArduinoJson /tmp/ArduinoJson
+          vlaggen="-std=c++17 -Wall -Wextra -Wshadow -Werror -I upstream -isystem /tmp/ArduinoJson/src"
+          g++ $vlaggen test/prijs_test.cpp -o /tmp/prijs_test && /tmp/prijs_test
+          cd upstream && g++ ${vlaggen/upstream/.} test/scheduler_test.cpp -o /tmp/scheduler_test && /tmp/scheduler_test
+
       - name: ESPHome
         run: pip install "esphome==$ESPHOME_VERSION"
 
