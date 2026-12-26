@@ -2,6 +2,7 @@
 // de gepatchte scheduler: zie de workflow.
 #include "scheduler/charger.h"
 
+#include <cmath>
 #include <cstdio>
 #include <vector>
 using namespace esphome::scheduler;
@@ -80,6 +81,26 @@ int main() {
     }
     CHECK(w.d.status == "Price above maximum" || w.d.status == "Waiting for prices");
   }
+  {  // btw, marge en nettarief tellen niet mee voor de grenzen, en de pagina toont de marktprijs
+    Wereld w(nacht);
+    Tariff t;
+    t.vat = .06f;
+    t.margin = .15f;
+    w.c.set_tariff(t);
+    w.max = .21f;
+    w.tot(1.5f);
+    CHECK(w.laadt() && w.c.schedule().windows.size() == 1);
+    const Window &v = w.c.schedule().windows[0];
+    CHECK(v.market_price > .10f && v.market_price < .20f && std::fabs(v.avg_price - (v.market_price * 1.06f + .15f)) < 1e-4f);
+    CHECK(w.c.market_at(w.car.now) == .20f);
+    w.max = NAN;
+    w.onder = .15f;
+    w.c.stop_charging();
+    w.tot(1.9f);
+    CHECK(!w.laadt());
+    w.tot(2.2f);
+    CHECK(w.laadt() && w.c.auto_charging());
+  }
   {  // precies de max prijs mag nog
     Wereld w(nacht);
     w.max = .20f;
@@ -157,15 +178,13 @@ int main() {
     w.tot(4.2f);
     CHECK(w.laadt());
   }
-  {  // met een planning: onder de grens meteen laden, de rest op de goedkoopste uren
+  {  // met een planning tellen de goedkoopste uren, niet het eerste uur onder de grens
     Wereld w({.14f, .30f, .05f, .05f, .05f, .30f, .30f}, 55);
     w.tot(.2f);
     CHECK(!w.laadt());
     w.onder = .15f;
-    w.tot(.4f);
-    CHECK(w.laadt());
-    w.tot(1.2f);
-    CHECK(!w.laadt());
+    w.tot(1.9f);
+    CHECK(w.starts == 0);
     w.tot(2.2f);
     CHECK(w.laadt());
   }

@@ -21,9 +21,9 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   `p1_pauze_mode` (flash) en komt terug met `restore_mode()`. Hervatten na minstens 10 min, als huis + thuisbatterij +
   auto op 5 A onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
 - Prijsgrenzen (`patches/prijsgrenzen.patch` op de scheduler, test `test/prijs_test.cpp`): numbers "Max prijs" en
-  "Automatisch laden onder" (c/kWh, alles inbegrepen zoals `total_price()`), elk met een schakelaar, standaard uit. Boven de
+  "Automatisch laden onder" (c/kWh marktprijs, zoals de grafiek en de vensters op de pagina; de planner zelf kiest op `total_price()`), elk met een schakelaar, standaard uit. Boven de
   max plant en laadt het bordje niet, ook niet zonder prijzen of batterijstand; Nu laden en een start in de Tesla-app gaan
-  voor. Onder de tweede grens laadt het altijd: met een planning gaan die kwartieren eerst, zonder planning start en stopt het
+  voor. De tweede grens telt alleen zonder planning (een planning neemt altijd de goedkoopste kwartieren): dan start en stopt het
   zelf (`held_mode()` blijft 2, de pagina krijgt stand "now"). Zelf stoppen geldt tot die lage prijs voorbij is. Tijdens een
   laadpauze staat dat stil (`suspend_auto`).
 - De scheduler komt uit `upstream/` (niet in git): `git clone -b <version>` en `git -C upstream apply ../patches/*.patch`, zoals

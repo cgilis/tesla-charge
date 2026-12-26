@@ -5,7 +5,7 @@
 // - Nederlandse teksten: vertaalt de Engelse teksten van de scheduler terwijl de pagina ze tekent.
 // - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
 // - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
-// - Prijsgrenzen: nooit laden boven een prijs, altijd laden onder een prijs.
+// - Prijsgrenzen: nooit laden boven een prijs, automatisch laden onder een prijs zonder planning.
 // - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
 // - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
 // - Demo (web/demo.js): een knop in de setup en in Instellingen.
@@ -35,6 +35,8 @@
       if (!r.ok) throw new Error(r.status);
     });
   const komma = (n, d) => n.toFixed(d).replace(".", ",");
+  // Prijzen per kWh staan overal in euro, met 2 cijfers na de komma. Het bordje rekent zelf in cent.
+  const euro = (n) => komma(Math.round(n * 100) / 100 || 0, 2);
 
   // --- Vertaling -------------------------------------------------------------------------------------------------
   const WOORDEN = {
@@ -207,7 +209,8 @@
     s.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow)\b/g, (d) => DAGEN_LANG[d])
       .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
   const geld = (s) =>
-    s.replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+    s.replace(/(-?\d+(?:\.\d+)?)[\u00a0 ]EUR\/kWh/g, (_, p) => `${euro(Number(p))}\u00a0€/kWh`)
+      .replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
   const eenheid = (e) =>
     e.replace("EUR with VAT per kWh", "€ incl. btw per kWh").replace(", without grid fees", ", zonder nettarieven");
   const PATRONEN = [
@@ -317,7 +320,7 @@
     prijzen.hidden = true;
     prijzen.innerHTML =
       '<div class="title">Prijs per uur<span class="p1-legend"><span><i style="background:var(--green)"></i>laden</span><span><i style="background:var(--purple)"></i>duur</span></span></div>' +
-      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder nettarief</p><div id="p1-bars"></div><div id="p1-axis"></div>';
+      '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder btw en kosten</p><div id="p1-bars"></div><div id="p1-axis"></div>';
     $id("status-card").after(prijzen);
 
     // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
@@ -358,14 +361,14 @@
     grenzen.id = "p1-limits";
     grenzen.className = "card";
     const grensRij = (g) =>
-      `<div class="row"><span id="p1-${g.id}-label">${g.label}</span><span class="p1-grens"><input id="p1-${g.id}" inputmode="text" autocomplete="off" aria-label="${g.label}, in cent per kWh"><small>c/kWh</small>` +
+      `<div class="row"><span id="p1-${g.id}-label">${g.label}</span><span class="p1-grens"><input id="p1-${g.id}" inputmode="text" autocomplete="off" aria-label="${g.label}, in euro per kWh"><small>€/kWh</small>` +
       `<button type="button" class="p1-switch" id="p1-${g.id}-switch" role="switch" aria-checked="false" aria-labelledby="p1-${g.id}-label"><i></i></button></span></div>` +
       `<p class="note">${g.uitleg}</p>`;
     grenzen.innerHTML =
       '<div class="title">Prijsgrenzen</div><p class="p1-sub" id="p1-limits-sub">Prijzen ophalen …</p>' +
       PRIJSGRENZEN.map(grensRij).join("") +
       '<p class="note" id="p1-limits-note" role="status"></p>' +
-      '<p class="note">Deze prijzen zijn met btw, marge en nettarief, zoals in de planning. De grafiek toont alleen de marktprijs.</p>';
+      '<p class="note">Dit zijn marktprijzen, zoals in de grafiek en de planning: zonder btw, marge en nettarief.</p>';
     piek.before(grenzen);
     for (const g of PRIJSGRENZEN) {
       $id(`p1-${g.id}-switch`).addEventListener("click", (e) =>
@@ -569,7 +572,7 @@
     for (const b of document.querySelectorAll(".p1-seg button"))
       b.setAttribute("aria-checked", String(b.dataset.optie === optie));
     const sub = $id("p1-prices-sub");
-    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder nettarief" : "Marktprijs, uurgemiddelde van de kwartieren, zonder nettarief";
+    if (sub) sub.textContent = optie === "Per uur" ? "Marktprijs per uur, zonder btw en kosten" : "Marktprijs, uurgemiddelde van de kwartieren, zonder btw en kosten";
   }
   const laadAfrekening = () =>
     get(PER_UUR).then((j) => toonAfrekening(j.value === true || j.state === "ON" ? "Per uur" : "Per kwartier")).catch(() => {});
@@ -604,13 +607,13 @@
       uitleg: "Is het tot Klaar om te duur, dan raakt de auto misschien niet vol. Kies je zelf Nu laden, dan laadt hij wel.",
     },
     {
-      id: "auto", label: "Altijd laden onder", getal: ent("number", "Automatisch laden onder"), schakel: ent("switch", "Automatisch laden"),
-      uitleg: "Ook zonder planning, tot aan de laadlimiet. Stopt vanzelf als de prijs weer stijgt.",
+      id: "auto", label: "Automatisch laden onder", getal: ent("number", "Automatisch laden onder"), schakel: ent("switch", "Automatisch laden"),
+      uitleg: "Zonder planning, tot aan de laadlimiet. Stopt vanzelf als de prijs weer stijgt. Met een planning kiest het bordje de goedkoopste uren.",
     },
   ];
   const leesPrijs = (g) => {
     const t = $id(`p1-${g.id}`).value.trim().replace(",", ".");
-    return /^-?\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 10) / 10 : NaN;
+    return /^-?\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 100) : NaN;
   };
   const staatAan = (g) => $id(`p1-${g.id}-switch`).getAttribute("aria-checked") === "true";
 
@@ -622,10 +625,10 @@
     };
     const [max, auto] = PRIJSGRENZEN;
     const v = leesPrijs(g);
-    if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -50 en 100 cent.");
+    if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -0,50 en 1,00 €/kWh.");
     const ander = g === max ? auto : max;
     if (aan && staatAan(ander) && !(leesPrijs(auto) < leesPrijs(max)))
-      return fout("Niet bewaard: ‘altijd laden onder’ moet lager zijn dan ‘nooit laden boven’.");
+      return fout("Niet bewaard: ‘automatisch laden onder’ moet lager zijn dan ‘nooit laden boven’.");
     try {
       await post(`${g.getal}/set?value=${v}`);
       await post(`${g.schakel}/${aan ? "turn_on" : "turn_off"}`);
@@ -642,14 +645,14 @@
       if (velden)
         for (const g of PRIJSGRENZEN) {
           const [n, s] = await Promise.all([get(g.getal), get(g.schakel)]);
-          $id(`p1-${g.id}`).value = komma(parseFloat(n.value), 1);
+          $id(`p1-${g.id}`).value = euro(parseFloat(n.value) / 100);
           $id(`p1-${g.id}-switch`).setAttribute("aria-checked", String(s.value === true || s.state === "ON"));
         }
       const [nu, laag, hoog, bezig] = String((await get(GRENZEN)).value || "").split(";").map(Number);
       $id("p1-limits-sub").textContent =
         laag === undefined
           ? "Nog geen prijzen"
-          : `Nu ${komma(nu, 1)} c/kWh · tot nu bekend: ${komma(laag, 1)} tot ${komma(hoog, 1)}${bezig ? " · laadt nu automatisch" : ""}`;
+          : `Nu ${euro(nu / 100)} €/kWh · tot nu bekend: ${euro(laag / 100)} tot ${euro(hoog / 100)}${bezig ? " · laadt nu automatisch" : ""}`;
     } catch {}
   }
 
@@ -703,7 +706,7 @@
         if (i === 0) b.classList.add("now");
         b.style.height = isNaN(p) ? "0" : `${Math.max(3, ((p - min) / (max - min || 1)) * 100)}%`;
         const u = new Date(van * 1000).getHours();
-        b.title = `${u}u: ${isNaN(p) ? "onbekend" : komma(p, 1) + " c/kWh"}${laadt ? " · laden" : ""}`;
+        b.title = `${u}u: ${isNaN(p) ? "onbekend" : euro(p / 100) + " €/kWh"}${laadt ? " · laden" : ""}`;
         balken.appendChild(b);
       });
       const as = $id("p1-axis");
