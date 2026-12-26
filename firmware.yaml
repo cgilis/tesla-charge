@@ -451,7 +451,7 @@ interval:
                      k->year < 2020 ? "nee" : getal("%02.0f", k->day) + "/" + getal("%02.0f", k->month) + " " + getal("%02.0f", k->hour) + ":" + getal("%02.0f", k->minute));
           b.volg(nu, "Max piek", getal("%.1f kW", id(p1_max_piek_instelling).state));
           b.volg(nu, "Nooit laden boven", id(p1_max_prijs_aan).state ? getal("%.1f c", id(p1_max_prijs).state) : "uit");
-          b.volg(nu, "Altijd laden onder", id(p1_auto_laden).state ? getal("%.1f c", id(p1_auto_prijs).state) : "uit");
+          b.volg(nu, "Automatisch laden onder", id(p1_auto_laden).state ? getal("%.1f c", id(p1_auto_prijs).state) : "uit");
           b.volg(nu, "Batterij vasthouden", id(p1_batterij_vast).state ? "aan" : "uit");
           b.volg(nu, "Afrekening", id(p1_per_uur).state ? "per uur" : "per kwartier");
           b.volg(nu, "Laadpauze", piek::laadpauze.bezig() ? "ja" : "nee");

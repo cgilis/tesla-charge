@@ -157,15 +157,13 @@ int main() {
     w.tot(4.2f);
     CHECK(w.laadt());
   }
-  {  // met een planning: onder de grens meteen laden, de rest op de goedkoopste uren
+  {  // met een planning tellen de goedkoopste uren, niet het eerste uur onder de grens
     Wereld w({.14f, .30f, .05f, .05f, .05f, .30f, .30f}, 55);
     w.tot(.2f);
     CHECK(!w.laadt());
     w.onder = .15f;
-    w.tot(.4f);
-    CHECK(w.laadt());
-    w.tot(1.2f);
-    CHECK(!w.laadt());
+    w.tot(1.9f);
+    CHECK(w.starts == 0);
     w.tot(2.2f);
     CHECK(w.laadt());
   }

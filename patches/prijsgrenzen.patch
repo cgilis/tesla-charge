@@ -167,15 +167,15 @@ index d36a116..5d1d9ba 100644
    Tariff tariff_;
    float soc_ = NAN;
 diff --git a/scheduler/schedule.h b/scheduler/schedule.h
-index cbb62b5..4dca0fe 100644
+index cbb62b5..851d677 100644
 --- a/scheduler/schedule.h
 +++ b/scheduler/schedule.h
 @@ -45,6 +45,13 @@ struct Settings {
    int32_t standard_offset = VILNIUS_STANDARD_OFFSET;
    const char *currency = "EUR";  // of the market prices and the tariff
    float warning_price = 0.0f;    // per kWh at total prices: a schedule that averages it or more warns; 0 never
-+  // Tesla Charge: price limits per kWh at total prices, NaN for none. Dearer than max_price is never scheduled, and
-+  // cheaper than auto_price always is, the earliest first.
++  // Tesla Charge: price limits per kWh at total prices, NaN for none. Dearer than max_price is never scheduled. Cheaper
++  // than auto_price charges the car without a schedule; a schedule takes the cheapest quarter-hours regardless.
 +  float max_price = NAN;
 +  float auto_price = NAN;
 +
@@ -192,28 +192,10 @@ index cbb62b5..4dca0fe 100644
    std::vector<Window> windows;
    float avg_price = NAN;   // per kWh at total prices (see total_price()) for the energy the car is expected to take
    float soc_at_end = NAN;  // the battery level after the windows, in %
-@@ -102,13 +110,26 @@ inline Schedule make_schedule(const PriceTable &prices, const ScheduleRequest &r
-       missing_kwh > 0.05f ? static_cast<int>(std::ceil(missing_kwh / slot_kwh - 1e-3f)) + BUFFER_SLOTS : 0;
-   // No guessing: while the quarter-hours without prices could still do all the charging, it waits for
-   // their prices; else it buys only what they can't do.
--  const int buy = schedule.needed_slots - schedule.unpriced_slots;
-+  // Tesla Charge: slots under auto_price count as equally cheap, so the earliest go first, without waiting for prices.
-+  std::vector<float> ranks = totals;
-+  int cheap = 0;
-+  for (float &rank : ranks)
-+    if (request.settings.cheap(rank)) {
-+      rank = request.settings.auto_price;
-+      ++cheap;
-+    }
-+  const int buy =
-+      std::max(schedule.needed_slots - schedule.unpriced_slots, std::min(schedule.needed_slots, cheap));
-   // The car charges through the chosen slots in turn at charging_kw, from now in the current one, and
-   // stops at the limit: the last slot is often only partly used, or spare (the buffer). A later window that would
-   // start with the car within FULL_WITHIN of the limit is spare too, as are the rest: the board starts no charge there.
+@@ -109,6 +117,10 @@ inline Schedule make_schedule(const PriceTable &prices, const ScheduleRequest &r
    float soc = request.soc, energy_kwh = 0, cost = 0;
    bool full = false;
--  for (int i : cheapest_slots(totals, buy)) {
-+  for (int i : cheapest_slots(ranks, buy)) {
+   for (int i : cheapest_slots(totals, buy)) {
 +    if (request.settings.too_dear(totals[i])) {
 +      ++schedule.dear_slots;
 +      continue;

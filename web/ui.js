@@ -5,7 +5,7 @@
 // - Nederlandse teksten: vertaalt de Engelse teksten van de scheduler terwijl de pagina ze tekent.
 // - Kop: een tandwiel rechtsboven opent Instellingen; de koffieknop is weg.
 // - Prijs per uur: een kaart met de marktprijs per uur, groen waar de auto laadt, paars waar het duur is.
-// - Prijsgrenzen: nooit laden boven een prijs, altijd laden onder een prijs.
+// - Prijsgrenzen: nooit laden boven een prijs, automatisch laden onder een prijs zonder planning.
 // - Piekbegrenzing: de HomeWizard-meting tegenover de max piek, en die piek wijzigen.
 // - Thuisbatterij: vasthouden terwijl de auto laadt, met wat het bordje bij de omvormer ziet.
 // - Demo (web/demo.js): een knop in de setup en in Instellingen.
@@ -604,8 +604,8 @@
       uitleg: "Is het tot Klaar om te duur, dan raakt de auto misschien niet vol. Kies je zelf Nu laden, dan laadt hij wel.",
     },
     {
-      id: "auto", label: "Altijd laden onder", getal: ent("number", "Automatisch laden onder"), schakel: ent("switch", "Automatisch laden"),
-      uitleg: "Ook zonder planning, tot aan de laadlimiet. Stopt vanzelf als de prijs weer stijgt.",
+      id: "auto", label: "Automatisch laden onder", getal: ent("number", "Automatisch laden onder"), schakel: ent("switch", "Automatisch laden"),
+      uitleg: "Zonder planning, tot aan de laadlimiet. Stopt vanzelf als de prijs weer stijgt. Met een planning kiest het bordje de goedkoopste uren.",
     },
   ];
   const leesPrijs = (g) => {
@@ -625,7 +625,7 @@
     if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -50 en 100 cent.");
     const ander = g === max ? auto : max;
     if (aan && staatAan(ander) && !(leesPrijs(auto) < leesPrijs(max)))
-      return fout("Niet bewaard: ‘altijd laden onder’ moet lager zijn dan ‘nooit laden boven’.");
+      return fout("Niet bewaard: ‘automatisch laden onder’ moet lager zijn dan ‘nooit laden boven’.");
     try {
       await post(`${g.getal}/set?value=${v}`);
       await post(`${g.schakel}/${aan ? "turn_on" : "turn_off"}`);

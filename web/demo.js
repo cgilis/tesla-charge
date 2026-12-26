@@ -47,8 +47,7 @@
   const goedkoop = (s) => b.autoAan && totaal(s) < b.onder && !teDuur(s);
   const autoNu = () => b.stand === "none" && goedkoop(nu()) && !b.gestopt && b.batterij < b.limiet;
 
-  // De goedkoopste uren tot Klaar om, aaneengesloten uren samen in één venster. Zoals het bordje: nooit boven de max prijs,
-  // en uren onder de grens voor automatisch laden eerst.
+  // De goedkoopste uren tot Klaar om, aaneengesloten uren samen in één venster. Zoals het bordje: nooit boven de max prijs.
   function plan() {
     const nodig = Math.ceil((((b.limiet - b.batterij) / 100) * 75) / 11);
     const eerste = nu() - (nu() % UUR) + UUR;
@@ -62,9 +61,7 @@
     const uren = [];
     for (let s = eerste; s + UUR <= einde; s += UUR) uren.push(s);
     if (nodig > 0 && !uren.length) uren.push(eerste);
-    if (goedkoop(nu())) uren.unshift(eerste - UUR);
-    const rang = (s) => (goedkoop(s) ? b.onder : totaal(s));
-    const gekozen = uren.sort((x, y) => rang(x) - rang(y) || x - y).slice(0, Math.max(0, nodig)).filter((s) => !teDuur(s)).sort((x, y) => x - y);
+    const gekozen = uren.sort((x, y) => totaal(x) - totaal(y) || x - y).slice(0, Math.max(0, nodig)).filter((s) => !teDuur(s)).sort((x, y) => x - y);
     b.vensters = [];
     for (const s of gekozen) {
       const vorig = b.vensters.at(-1);
