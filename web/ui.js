@@ -28,6 +28,7 @@
   const SOLIS = ent("text_sensor", "Solis");
   const GRENZEN = ent("text_sensor", "Prijsgrenzen");
   const LAADPAUZE = ent("text_sensor", "Laadpauze");
+  const UPDATE_MISLUKT = ent("text_sensor", "Update mislukt");
   const PAUZE_STOPPEN = ent("button", "Laadpauze stoppen");
   const get = (url) => fetch(url).then((r) => r.json());
   const post = (url) =>
@@ -323,6 +324,13 @@
       '<p class="p1-sub" id="p1-prices-sub">Marktprijs, zonder btw en kosten</p><div id="p1-bars"></div><div id="p1-axis"></div>';
     $id("status-card").after(prijzen);
 
+    // Een update die mislukte: het bordje draait dan weer de vorige versie, en biedt de nieuwe opnieuw aan
+    const mislukt = document.createElement("p");
+    mislukt.id = "p1-update-fout";
+    mislukt.className = "note fout";
+    mislukt.setAttribute("role", "status");
+    $id("update").before(mislukt);
+
     // Laadpauze: in plaats van de status van de scheduler, die dan "geen planning" zegt
     const pauze = document.createElement("div");
     pauze.id = "p1-pauze";
@@ -355,6 +363,7 @@
       '<button id="p1-save" class="primary">Opslaan</button><button id="p1-find">HomeWizard opnieuw zoeken</button></div>' +
       '<button id="p1-open">Piek wijzigen</button>';
     settings.before(piek);
+    settings.before($id("savings-card")); // klein en onder de rest: niet zo belangrijk
 
     // Prijsgrenzen, voor Piekbegrenzing. Alles wordt meteen bewaard.
     const grenzen = document.createElement("section");
@@ -562,6 +571,8 @@
     laadGrenzen(true);
     setInterval(() => laadGrenzen(false), 10000);
     laadPauze();
+    laadUpdateFout();
+    setInterval(laadUpdateFout, 30000);
     setInterval(laadPauze, 5000);
     setInterval(laadPrijzen, 60000);
     return true;
@@ -655,6 +666,18 @@
           : `Nu ${euro(nu / 100)} €/kWh · tot nu bekend: ${euro(laag / 100)} tot ${euro(hoog / 100)}${bezig ? " · laadt nu automatisch" : ""}`;
     } catch {}
   }
+
+  const laadUpdateFout = () =>
+    get(UPDATE_MISLUKT)
+      .then((j) => {
+        const reden = String(j.value ?? "");
+        $id("p1-update-fout").textContent = !/^\d+$/.test(reden)
+          ? ""
+          : reden === "9"
+            ? "De vorige poging is mislukt: het bordje kreeg te weinig stroom. Gebruik een andere USB-adapter (5 V, minstens 2 A) en een korte kabel, en probeer opnieuw."
+            : "De vorige poging is mislukt. Het bordje draait weer op de oude versie. Probeer opnieuw, en download het logboek als het niet lukt.";
+      })
+      .catch(() => {});
 
   const laadPauze = () =>
     get(LAADPAUZE)
