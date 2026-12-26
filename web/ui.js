@@ -355,6 +355,7 @@
       '<button id="p1-save" class="primary">Opslaan</button><button id="p1-find">HomeWizard opnieuw zoeken</button></div>' +
       '<button id="p1-open">Piek wijzigen</button>';
     settings.before(piek);
+    settings.after($id("savings-card")); // klein en helemaal onderaan: niet zo belangrijk
 
     // Prijsgrenzen, voor Piekbegrenzing. Alles wordt meteen bewaard.
     const grenzen = document.createElement("section");

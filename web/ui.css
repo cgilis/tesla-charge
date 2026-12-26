@@ -646,3 +646,33 @@ a.button[href*="buymeacoffee"] { display: none; }
 #p1-log-fout:empty {
   display: none;
 }
+
+/* Besparing: klein, helemaal onderaan */
+#savings-card {
+  padding: 14px 18px;
+  font-size: 13px;
+}
+#savings-card .title {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+#savings-card .row {
+  min-height: 0;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#savings-card .row strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+#reset-savings {
+  width: auto;
+  min-height: 32px;
+  margin: 4px 0 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+}
