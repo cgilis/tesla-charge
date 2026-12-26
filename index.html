@@ -1112,6 +1112,25 @@ a.button[href*="buymeacoffee"] { display: none; }
   margin: 6px 0 14px;
 }
 
+/* Logboek */
+#p1-log-tekst {
+  max-height: 320px;
+  margin: 8px 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--bg);
+  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#p1-log-fout {
+  color: var(--red);
+}
+#p1-log-fout:empty {
+  display: none;
+}
+
 </style>
 </head>
 <body>
@@ -1255,6 +1274,29 @@ window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/B
     });
   }
 
+  // Een voorbeeld van het logboek, van een nacht laden met een laadpauze
+  function logboek() {
+    const d = new Date(Date.now() - 24 * UUR * 1000);
+    const dag = `${twee(d.getDate())}/${twee(d.getMonth() + 1)}`;
+    const regels = [
+      "22:41:05 Stekker: in",
+      "22:41:05 Auto: Stopped",
+      "22:41:10 Status: Charges at 23:00",
+      `22:41:10 Planning: ${dag} 23:00-23:45 23.9c`,
+      "22:45:00 Kwartier: net gem 0.61 kW, max 0.94 kW, batterij auto 46%, prijs 24.0 c",
+      "23:00:05 > Start charging (Starting)",
+      "23:00:25 Auto: Charging",
+      "23:15:00 Kwartier: net gem 4.62 kW, max 4.98 kW, auto 5-6 A, batterij auto 47%, prijs 23.9 c",
+      "23:21:35 > Afname 6.31 kW met de auto op 5 A: laadpauze",
+      "23:21:35 Laadpauze: ja",
+      "23:21:40 Auto: Stopped",
+      "23:32:10 > Laadpauze voorbij: weer ruimte onder de max piek",
+      "23:32:10 Laadpauze: nee",
+      "23:32:30 Auto: Charging",
+    ];
+    return `Tesla Charge demo\n${regels.map((r) => `${dag} ${r}`).join("\n")}\n`;
+  }
+
   // Een knop, schakelaar of veld van de pagina
   function doe(domein, naam, actie, waarde) {
     if (domein === "button") {
@@ -1350,6 +1392,7 @@ window.p1Demopagina = {"opties": {"areas": {"BE": {"vat": 6, "zones": ["Europe/B
       b.instellingen = init.body;
       return new Response("saved");
     }
+    if (pad === "/logboek") return new Response(logboek());
     const [, domein, naam, actie] = pad.split("/");
     if (actie) {
       doe(domein, naam, actie, url.searchParams.get("value"));
@@ -3105,7 +3148,7 @@ if (new URLSearchParams(location.search).has("full")) {
     if (uit === undefined) uit = geld(dagen(kern));
     return uit === kern ? tekst : tekst.replace(kern, uit);
   }
-  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery, #p1-limits";
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery, #p1-limits, #p1-log";
   function vertaalKnoop(n) {
     if (n.nodeType === Node.TEXT_NODE) {
       const p = n.parentElement;
@@ -3310,6 +3353,45 @@ if (new URLSearchParams(location.search).has("full")) {
     demo.textContent = "Demo bekijken";
     demo.addEventListener("click", openDemo);
     $id("pair-key").before(demo);
+    // Logboek: bekijken, of als bestand opslaan om door te sturen
+    const log = document.createElement("div");
+    log.id = "p1-log";
+    log.innerHTML =
+      '<div class="p1-group">Logboek</div><p class="note">Wat het bordje deed en waarom, van ongeveer de laatste week. Is er iets misgegaan? Download het en stuur het door. Er staat in wanneer de auto laadde en hoeveel stroom het huis verbruikte, maar geen VIN, wifi of IP-adres.</p>' +
+      '<pre id="p1-log-tekst" tabindex="0" aria-label="Logboek" hidden></pre><p class="note fout" id="p1-log-fout" role="status"></p>' +
+      '<button type="button" id="p1-log-save">Logboek downloaden</button><button type="button" id="p1-log-open">Logboek bekijken</button>';
+    $id("pair-key").before(log);
+    const haalLogboek = async () => {
+      $id("p1-log-fout").textContent = "";
+      const r = await fetch("/logboek");
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    };
+    const logFout = () => void ($id("p1-log-fout").textContent = "Kon het logboek niet ophalen. Probeer opnieuw.");
+    $id("p1-log-open").addEventListener("click", async () => {
+      const pre = $id("p1-log-tekst");
+      try {
+        if (pre.hidden) pre.textContent = (await haalLogboek()).trimEnd().split("\n").slice(-200).join("\n");
+        pre.hidden = !pre.hidden;
+        $id("p1-log-open").textContent = pre.hidden ? "Logboek bekijken" : "Logboek sluiten";
+        pre.scrollTop = pre.scrollHeight; // het nieuwste staat onderaan
+      } catch {
+        logFout();
+      }
+    });
+    $id("p1-log-save").addEventListener("click", async () => {
+      try {
+        const url = URL.createObjectURL(new Blob([await haalLogboek()], { type: "text/plain;charset=utf-8" }));
+        const a = document.createElement("a");
+        const d = new Date();
+        a.href = url;
+        a.download = `tesla-charge-logboek-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.txt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch {
+        logFout();
+      }
+    });
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
     gevaar.innerHTML =
