@@ -136,6 +136,29 @@
     });
   }
 
+  // Een voorbeeld van het logboek, van een nacht laden met een laadpauze
+  function logboek() {
+    const d = new Date(Date.now() - 24 * UUR * 1000);
+    const dag = `${twee(d.getDate())}/${twee(d.getMonth() + 1)}`;
+    const regels = [
+      "22:41:05 Stekker: in",
+      "22:41:05 Auto: Stopped",
+      "22:41:10 Status: Charges at 23:00",
+      `22:41:10 Planning: ${dag} 23:00-23:45 23.9c`,
+      "22:45:00 Kwartier: net gem 0.61 kW, max 0.94 kW, batterij auto 46%, prijs 24.0 c",
+      "23:00:05 > Start charging (Starting)",
+      "23:00:25 Auto: Charging",
+      "23:15:00 Kwartier: net gem 4.62 kW, max 4.98 kW, auto 5-6 A, batterij auto 47%, prijs 23.9 c",
+      "23:21:35 > Afname 6.31 kW met de auto op 5 A: laadpauze",
+      "23:21:35 Laadpauze: ja",
+      "23:21:40 Auto: Stopped",
+      "23:32:10 > Laadpauze voorbij: weer ruimte onder de max piek",
+      "23:32:10 Laadpauze: nee",
+      "23:32:30 Auto: Charging",
+    ];
+    return `Tesla Charge demo\n${regels.map((r) => `${dag} ${r}`).join("\n")}\n`;
+  }
+
   // Een knop, schakelaar of veld van de pagina
   function doe(domein, naam, actie, waarde) {
     if (domein === "button") {
@@ -231,6 +254,7 @@
       b.instellingen = init.body;
       return new Response("saved");
     }
+    if (pad === "/logboek") return new Response(logboek());
     const [, domein, naam, actie] = pad.split("/");
     if (actie) {
       doe(domein, naam, actie, url.searchParams.get("value"));

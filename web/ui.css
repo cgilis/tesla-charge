@@ -627,3 +627,22 @@ a.button[href*="buymeacoffee"] { display: none; }
 #p1-limits .row + .note {
   margin: 6px 0 14px;
 }
+
+/* Logboek */
+#p1-log-tekst {
+  max-height: 320px;
+  margin: 8px 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--bg);
+  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#p1-log-fout {
+  color: var(--red);
+}
+#p1-log-fout:empty {
+  display: none;
+}

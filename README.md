@@ -16,6 +16,8 @@ huis, de auto inbegrepen, onder een maximale piek in kW (capaciteitstarief).
   uit in de Solis-app.
 - **Prijsgrenzen:** optioneel nooit laden boven een maximumprijs, en altijd laden onder een lage prijs, ook zonder
   planning. In cent per kWh met btw, marge en nettarief.
+- **Logboek:** wat het bordje de laatste week deed en waarom, te bekijken en te downloaden bij *Instellingen*. Zonder VIN,
+  wifi of IP-adres, maar met laadtijden en verbruik: stuur het alleen naar wie je helpt.
 - **Demo:** <https://cgilis.github.io/tesla-charge/>, met voorbeeldgegevens en zonder bordje. Ook te openen met *Eerst een
   demo bekijken* in de setup of *Demo bekijken* bij Instellingen; *Demo afsluiten* gaat terug naar het bordje.
 - **Updates vanop afstand:** een nieuwe release verschijnt op de pagina als
