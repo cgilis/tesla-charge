@@ -55,6 +55,61 @@ esphome:
     - <nvs.h>
     - solis.h
     - piek.h
+    - logboek.h
+  # Zonder `priority`: ESPHome voegt dit samen met de on_boot van de scheduler (800), voor de webserver start.
+  on_boot:
+    then:
+      - lambda: |-
+          struct Flash : logboek::Opslag {
+            nvs_handle_t h{0};
+            std::string lees(int blok) override {
+              char k[8];
+              snprintf(k, sizeof(k), "b%d", blok);
+              size_t n = 0;
+              if (nvs_get_blob(h, k, nullptr, &n) != ESP_OK || n > 8192) return "";
+              std::string s(n, '\0');
+              return nvs_get_blob(h, k, &s[0], &n) == ESP_OK ? s : "";
+            }
+            bool schrijf(int blok, const std::string &s) override {
+              char k[8];
+              snprintf(k, sizeof(k), "b%d", blok);
+              return nvs_set_blob(h, k, s.data(), s.size()) == ESP_OK && nvs_commit(h) == ESP_OK;
+            }
+          };
+          static Flash flash;
+          if (nvs_open("p1_log", NVS_READWRITE, &flash.h) == ESP_OK) logboek::boek.begin(&flash);
+          static const char *const REDEN[] = {"onbekend", "stroom aan", "reset-pin", "herstart gevraagd", "crash", "watchdog", "watchdog",
+                                              "watchdog", "slaapstand", "spanning te laag", "sdio", "usb", "jtag", "efuse",
+                                              "stroomstoring", "cpu-blokkering"};
+          const unsigned r = esp_reset_reason();
+          logboek::boek.regel("+0s", std::string("=== Bordje gestart, versie ") + ESPHOME_PROJECT_VERSION + ", reden: " +
+                                         (r < sizeof(REDEN) / sizeof(REDEN[0]) ? REDEN[r] : "onbekend"));
+          // GET /logboek: alles als tekst, in stukken. add_handler() laat andere websites er niet aan.
+          struct Pagina : AsyncWebHandler {
+            bool canHandle(AsyncWebServerRequest *q) const override {
+              char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+              return q->method() == HTTP_GET && q->url_to(buf) == "/logboek";
+            }
+            void handleRequest(AsyncWebServerRequest *q) override {
+              httpd_req_t *req = *q;
+              httpd_resp_set_type(req, "text/plain; charset=utf-8");
+              httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+              char kop[120];
+              snprintf(kop, sizeof(kop), "Tesla Charge %s, actief sinds %u min, vrij geheugen %u kB\n", ESPHOME_PROJECT_VERSION,
+                       (unsigned) (millis() / 60000), (unsigned) (esp_get_free_internal_heap_size() / 1024));
+              bool ok = httpd_resp_send_chunk(req, kop, strlen(kop)) == ESP_OK;
+              logboek::boek.lees([&](const std::string &s) {
+                if (ok) ok = httpd_resp_send_chunk(req, s.data(), s.size()) == ESP_OK;
+              });
+              if (ok) httpd_resp_send_chunk(req, nullptr, 0);
+            }
+          };
+          web_server_base::global_web_server_base->add_handler(new Pagina());
+  on_shutdown:
+    then:
+      - lambda: |-
+          logboek::boek.regel("---", "Bordje herstart");
+          logboek::boek.bewaar(millis(), true);
 
 text:
   - platform: template
@@ -310,12 +365,115 @@ interval:
             id(p1_afname_w) = std::max(0.0f, (float) watt);  // injectie telt als 0
             id(p1_netto_w) = watt;
             id(p1_laatste_meting) = millis();
+            auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
+            logboek::kwartier.meting(millis(), id(p1_afname_w), sm->is_charging() ? sm->get_charging_amps() : 0);
             id(p1_regel_laadstroom).execute();
           } else if (!laden && !std::isnan(id(p1_afname_w)) && millis() - id(p1_laatste_meting) > 90000) {
             id(p1_afname_w) = NAN;     // geen oude meting tonen
             id(p1_zoek_nodig) = true;  // misschien een nieuw IP: één keer opnieuw zoeken
           }
 
+  # Logboek (logboek.h): wat er verandert, en elk kwartier een samenvatting.
+  - interval: 5s
+    then:
+      - lambda: |-
+          static auto tijd = []() {
+            auto t = id(sntp_time).now();
+            char buf[24];
+            if (t.is_valid()) snprintf(buf, sizeof(buf), "%02d/%02d %02d:%02d:%02d", t.day_of_month, t.month, t.hour, t.minute, t.second);
+            else snprintf(buf, sizeof(buf), "+%us", (unsigned) (millis() / 1000));
+            return std::string(buf);
+          };
+          auto &b = logboek::boek;
+          const std::string nu = tijd();
+          const uint32_t ms = millis();
+          auto getal = [](const char *f, float x) {
+            char buf[24];
+            if (std::isnan(x)) return std::string("?");
+            snprintf(buf, sizeof(buf), f, x);
+            return std::string(buf);
+          };
+
+          // Wat de scheduler, het lastbeheer en de Solis-code zelf melden. Andere onderdelen niet: die kunnen adressen bevatten.
+          static bool luistert = false;
+          if (!luistert) {
+            luistert = true;
+            logger::global_logger->add_log_callback(nullptr, [](void *, uint8_t level, const char *tag, const char *m, size_t n) {
+              if (level > ESPHOME_LOG_LEVEL_INFO || (strcmp(tag, "scheduler") && strcmp(tag, "p1") && strcmp(tag, "solis"))) return;
+              std::string s(m, n);
+              const size_t p = s.find("]: ");
+              if (p != std::string::npos) s = s.substr(p + 3);
+              s = s.substr(0, s.find('\033'));
+              if (s.find("laadstroom") != std::string::npos) return;  // te vaak: staat in de samenvatting per kwartier
+              static std::mutex slot;
+              static std::string vorige;
+              static uint32_t vorige_op = 0;
+              {
+                std::lock_guard<std::mutex> l(slot);
+                if (s == vorige && millis() - vorige_op < 900000) return;
+                vorige = s;
+                vorige_op = millis();
+              }
+              logboek::boek.regel(tijd(), (level <= ESPHOME_LOG_LEVEL_WARN ? "! " : "> ") + s);
+            });
+          }
+
+          for (auto *s : App.get_text_sensors()) {
+            const std::string n = s->get_name().c_str();
+            if (!s->has_state()) continue;
+            if (n == "Charging status") b.volg(nu, "Status", s->state);
+            else if (n == "Charging mode") b.volg(nu, "Stand", s->state);
+            else if (n == "Charging") b.volg(nu, "Auto", s->state);
+            else if (n == "Last Command" && s->state.find("Failed") != std::string::npos) b.volg(nu, "Opdracht mislukt", s->state);
+          }
+          for (auto *s : App.get_binary_sensors())
+            if (s->get_name() == "Charger" && s->has_state()) b.volg(nu, "Stekker", s->state ? "in" : "uit");
+          for (auto *n : App.get_numbers())
+            if (n->get_name() == "Charging Limit" && n->has_state()) b.volg(nu, "Laadlimiet", getal("%.0f%%", n->state));
+
+          std::string plan;
+          for (auto &w : id(scheduler_id).controller().schedule().windows) {
+            auto van = ESPTime::from_epoch_local(w.start), tot = ESPTime::from_epoch_local(w.end);
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%s%02d/%02d %02d:%02d-%02d:%02d %.1fc", plan.empty() ? "" : ", ", van.day_of_month, van.month,
+                     van.hour, van.minute, tot.hour, tot.minute, w.avg_price * 100);
+            plan += buf;
+          }
+          // De planning schuift elk kwartier op terwijl de auto laadt: dan staat het begin in de samenvatting.
+          if (id(scheduler_id).controller().held_mode() == 0 && !id(tesla_ble_vehicle_id).get_state_manager()->is_charging())
+            b.volg(nu, "Planning", plan);
+
+          for (auto *k : App.get_times())
+            if (k->get_name() == "Ready by") b.volg(nu, "Klaar om", getal("%02.0f", k->hour) + ":" + getal("%02.0f", k->minute));
+          for (auto *k : App.get_datetimes())
+            if (k->get_name() == "Ready by once")
+              b.volg(nu, "Klaar om, eenmalig",
+                     k->year < 2020 ? "nee" : getal("%02.0f", k->day) + "/" + getal("%02.0f", k->month) + " " + getal("%02.0f", k->hour) + ":" + getal("%02.0f", k->minute));
+          b.volg(nu, "Max piek", getal("%.1f kW", id(p1_max_piek_instelling).state));
+          b.volg(nu, "Nooit laden boven", id(p1_max_prijs_aan).state ? getal("%.1f c", id(p1_max_prijs).state) : "uit");
+          b.volg(nu, "Altijd laden onder", id(p1_auto_laden).state ? getal("%.1f c", id(p1_auto_prijs).state) : "uit");
+          b.volg(nu, "Batterij vasthouden", id(p1_batterij_vast).state ? "aan" : "uit");
+          b.volg(nu, "Afrekening", id(p1_per_uur).state ? "per uur" : "per kwartier");
+          b.volg(nu, "Laadpauze", piek::laadpauze.bezig() ? "ja" : "nee");
+          b.volg_traag(ms, 60000, nu, "Bluetooth met de auto", id(ble_tesla_id).connected() ? "verbonden" : "weg");
+          b.volg_traag(ms, 15000, nu, "Wifi", network::is_connected() ? "verbonden" : "weg");
+          b.volg_traag(ms, 60000, nu, "P1-meter", std::isnan(id(p1_afname_w)) ? "geen meting" : "meet");
+
+          auto t = id(sntp_time).now();
+          if (t.is_valid()) {
+            static int64_t kwart = 0;
+            const int64_t k = t.timestamp / 900;
+            if (kwart != 0 && k != kwart) {
+              float soc = NAN;
+              for (auto *s : App.get_sensors())
+                if (s->get_name() == "Battery" && s->has_state()) soc = s->state;
+              b.regel(nu, "Kwartier: " + logboek::kwartier.sluit() + ", batterij auto " + getal("%.0f%%", soc) + ", prijs " +
+                              getal("%.1f c", id(scheduler_id).controller().total_at(kwart * 900) * 100) +
+                              (id(p1_batterij_vast).state ? ", thuisbatterij levert " + getal("%.0f W", id(p1_batterij_w)) : ""));
+            }
+            kwart = k;
+          }
+          b.bewaar(ms);
   # Laadpauze: de auto is gestopt omdat het huis te veel vraagt. Verder laden zodra er weer ruimte is.
   - interval: 5s
     then:

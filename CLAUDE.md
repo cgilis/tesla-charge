@@ -28,6 +28,11 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   laadpauze staat dat stil (`suspend_auto`).
 - De scheduler komt uit `upstream/` (niet in git): `git clone -b <version>` en `git -C upstream apply ../patches/*.patch`, zoals
   de workflow doet. Past de patch niet op een nieuwe versie, dan faalt de bouw.
+- Logboek (`logboek.h`, test `test/logboek_test.cpp`): regels in 24 blokken in NVS (namespace `p1_log`), om de 5 min bewaard,
+  goed voor ongeveer een week. `GET /logboek`; op de pagina bij Instellingen. Er staat in: herstart met reden, status, stand,
+  planning, stekker, instellingen, laadpauze, verbindingen, meldingen van scheduler/p1/solis en per kwartier het gemiddelde
+  net-verbruik. VIN en IP-adressen worden gefilterd. `on_boot` staat zonder priority: ESPHome voegt het samen met die van de
+  scheduler (800, zet het VIN). Bij een vraag van de vriend: laat het logboek downloaden en doorsturen.
 - HomeWizard: eigen FreeRTOS-taak leest `http://<ip>/api/v1/data` (lokale API v1, geen
   knop nodig) om de 5 s tijdens het laden, anders om de 30 s (alleen om te tonen), time-out 3 s. Niet via `http_request`, om de
   scheduler (ntfy, prijzen) niet te storen.

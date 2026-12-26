@@ -247,7 +247,7 @@
     if (uit === undefined) uit = geld(dagen(kern));
     return uit === kern ? tekst : tekst.replace(kern, uit);
   }
-  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery, #p1-limits";
+  const EIGEN = "#p1-card, #p1-prices, #p1-heading, .p1-seg, #p1-battery, #p1-limits, #p1-log";
   function vertaalKnoop(n) {
     if (n.nodeType === Node.TEXT_NODE) {
       const p = n.parentElement;
@@ -452,6 +452,45 @@
     demo.textContent = "Demo bekijken";
     demo.addEventListener("click", openDemo);
     $id("pair-key").before(demo);
+    // Logboek: bekijken, of als bestand opslaan om door te sturen
+    const log = document.createElement("div");
+    log.id = "p1-log";
+    log.innerHTML =
+      '<div class="p1-group">Logboek</div><p class="note">Wat het bordje deed en waarom, van ongeveer de laatste week. Is er iets misgegaan? Download het en stuur het door. Er staat in wanneer de auto laadde en hoeveel stroom het huis verbruikte, maar geen VIN, wifi of IP-adres.</p>' +
+      '<pre id="p1-log-tekst" tabindex="0" aria-label="Logboek" hidden></pre><p class="note fout" id="p1-log-fout" role="status"></p>' +
+      '<button type="button" id="p1-log-save">Logboek downloaden</button><button type="button" id="p1-log-open">Logboek bekijken</button>';
+    $id("pair-key").before(log);
+    const haalLogboek = async () => {
+      $id("p1-log-fout").textContent = "";
+      const r = await fetch("/logboek");
+      if (!r.ok) throw new Error(r.status);
+      return r.text();
+    };
+    const logFout = () => void ($id("p1-log-fout").textContent = "Kon het logboek niet ophalen. Probeer opnieuw.");
+    $id("p1-log-open").addEventListener("click", async () => {
+      const pre = $id("p1-log-tekst");
+      try {
+        if (pre.hidden) pre.textContent = (await haalLogboek()).trimEnd().split("\n").slice(-200).join("\n");
+        pre.hidden = !pre.hidden;
+        $id("p1-log-open").textContent = pre.hidden ? "Logboek bekijken" : "Logboek sluiten";
+        pre.scrollTop = pre.scrollHeight; // het nieuwste staat onderaan
+      } catch {
+        logFout();
+      }
+    });
+    $id("p1-log-save").addEventListener("click", async () => {
+      try {
+        const url = URL.createObjectURL(new Blob([await haalLogboek()], { type: "text/plain;charset=utf-8" }));
+        const a = document.createElement("a");
+        const d = new Date();
+        a.href = url;
+        a.download = `tesla-charge-logboek-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.txt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch {
+        logFout();
+      }
+    });
     const gevaar = document.createElement("div");
     gevaar.id = "p1-danger";
     gevaar.innerHTML =

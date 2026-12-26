@@ -33,6 +33,9 @@ jobs:
       - name: Test van de laadpauze
         run: g++ -std=c++17 -Wall -Wextra -Werror test/piek_test.cpp -o /tmp/piek_test && /tmp/piek_test
 
+      - name: Test van het logboek
+        run: g++ -std=c++17 -Wall -Wextra -Werror -pthread test/logboek_test.cpp -o /tmp/logboek_test && /tmp/logboek_test
+
       - name: Scheduler ophalen en aanpassen
         run: |
           upstream_ref=$(sed -n 's/^  version: \(v[0-9.]*\).*/\1/p' firmware.yaml)
