@@ -53,6 +53,7 @@ esphome:
     - <mdns.h>
     - <esp_http_client.h>
     - <nvs.h>
+    - <esp_ota_ops.h>
     - solis.h
     - piek.h
     - logboek.h
@@ -84,6 +85,24 @@ esphome:
           const unsigned r = esp_reset_reason();
           logboek::boek.regel("+0s", std::string("=== Bordje gestart, versie ") + ESPHOME_PROJECT_VERSION + ", reden: " +
                                          (r < sizeof(REDEN) / sizeof(REDEN[0]) ? REDEN[r] : "onbekend"));
+          // Een mislukte update (logboek.h), voor het logboek en de pagina
+          {
+            int32_t vlag = 0;
+            nvs_get_i32(flash.h, "update", &vlag);
+            esp_ota_img_states_t staat = ESP_OTA_IMG_UNDEFINED;
+            esp_ota_get_state_partition(esp_ota_get_running_partition(), &staat);
+            const int na = logboek::update_na_start(vlag, staat == ESP_OTA_IMG_PENDING_VERIFY,
+                                                    esp_ota_get_last_invalid_partition() != nullptr, r);
+            if (na != vlag) {
+              nvs_set_i32(flash.h, "update", na);
+              nvs_commit(flash.h);
+              if (na >= 100)
+                logboek::boek.regel("+0s", std::string("! Update mislukt, vorige versie teruggezet. Reden: ") +
+                                               (na - 100 < (int) (sizeof(REDEN) / sizeof(REDEN[0])) ? REDEN[na - 100] : "onbekend"));
+            }
+            id(p1_update_fout) = na >= 100 ? na - 100 : -1;
+          }
+          logboek::boek.bewaar(millis(), true);  // meteen: valt het bordje weer uit, dan staat deze start er toch in
           // GET /logboek: alles als tekst, in stukken. add_handler() laat andere websites er niet aan.
           struct Pagina : AsyncWebHandler {
             bool canHandle(AsyncWebServerRequest *q) const override {
@@ -108,7 +127,15 @@ esphome:
   on_shutdown:
     then:
       - lambda: |-
-          logboek::boek.regel("---", "Bordje herstart");
+          const esp_partition_t *straks = esp_ota_get_boot_partition();
+          const bool nieuw = straks != nullptr && straks != esp_ota_get_running_partition();
+          nvs_handle_t h;
+          if (nieuw && nvs_open("p1_log", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_i32(h, "update", 1);
+            nvs_commit(h);
+            nvs_close(h);
+          }
+          logboek::boek.regel("---", nieuw ? "Bordje herstart met een nieuwe versie" : "Bordje herstart");
           logboek::boek.bewaar(millis(), true);
 
 text:
@@ -193,6 +220,10 @@ sensor:
     update_interval: 10s
 
 globals:
+  # Reden van een mislukte update, of -1
+  - id: p1_update_fout
+    type: int
+    initial_value: '-1'
   - id: p1_zoek_nodig
     type: bool
     initial_value: "true"
@@ -723,6 +754,13 @@ text_sensor:
     id: p1_solis
     name: "Solis"
     update_interval: never
+  # Leeg, of waarom de laatste update teruggezet is: "9" = te weinig spanning, andere getallen zie esp_reset_reason()
+  - platform: template
+    id: p1_update_mislukt
+    name: "Update mislukt"
+    update_interval: 60s
+    lambda: |-
+      return {id(p1_update_fout) < 0 ? std::string() : std::to_string(id(p1_update_fout))};
   # "1" tijdens een laadpauze, voor de pagina
   - platform: template
     id: p1_laadpauze

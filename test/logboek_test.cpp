@@ -94,6 +94,15 @@ int main() {
     k.meting(90000, 0, 0);
     CHECK(k.sluit() == "net gem 5.00 kW, max 5.00 kW");
   }
+  // update: gelukt, teruggezet door te weinig spanning (9), en een tweede poging die wel lukt
+  CHECK(update_na_start(0, false, false, 1) == 0);
+  CHECK(update_na_start(1, true, false, 3) == 1);
+  CHECK(update_na_start(1, false, false, 3) == 0);
+  CHECK(update_na_start(1, false, true, 9) == 109);
+  CHECK(update_na_start(109, false, true, 3) == 109);  // een gewone herstart nadien
+  CHECK(update_na_start(1, false, true, 4) == 104);    // opnieuw geprobeerd, nu een crash
+  CHECK(update_na_start(109, false, false, 3) == 0);
+  CHECK(update_na_start(0, false, true, 3) == 100);    // van voor deze versie: reden onbekend
   std::printf(fouten ? "%d fout\n" : "logboek in orde\n", fouten);
   return fouten != 0;
 }

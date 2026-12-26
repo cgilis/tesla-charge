@@ -676,3 +676,10 @@ a.button[href*="buymeacoffee"] { display: none; }
   font-size: 13px;
   font-weight: 500;
 }
+
+#p1-update-fout {
+  color: var(--red);
+}
+#p1-update-fout:empty {
+  display: none;
+}

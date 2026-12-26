@@ -195,6 +195,15 @@ class Kwartier {
   int metingen_{0};
 };
 
+// Of de laatste update mislukt is. De bootloader zet de vorige versie terug als een nieuwe niet meteen een minuut blijft draaien.
+// De vlag staat in flash: 0 = niets, 1 = herstart met een nieuwe versie, 100 + reden (esp_reset_reason) = teruggezet.
+// `proef`: deze versie draait haar eerste minuut nog. `ongeldig`: in de andere helft van het flash staat een teruggezette versie.
+inline int update_na_start(int vlag, bool proef, bool ongeldig, int reden) {
+  if (proef) return vlag;
+  if (!ongeldig) return 0;
+  return vlag >= 100 ? vlag : 100 + (vlag == 1 ? reden : 0);
+}
+
 inline Logboek boek;
 inline Kwartier kwartier;
 

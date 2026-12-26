@@ -26,6 +26,9 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   voor. De tweede grens telt alleen zonder planning (een planning neemt altijd de goedkoopste kwartieren): dan start en stopt het
   zelf (`held_mode()` blijft 2, de pagina krijgt stand "now"). Zelf stoppen geldt tot die lage prijs voorbij is. Tijdens een
   laadpauze staat dat stil (`suspend_auto`).
+- Mislukte update: de bootloader zet de vorige versie terug als een nieuwe niet meteen een minuut blijft draaien, vaak door te
+  weinig stroom (brownout). `update_na_start()` in `logboek.h` onthoudt de reden (NVS `p1_log`/`update`); text_sensor "Update
+  mislukt", de kaart Update beschikbaar en het logboek tonen ze.
 - De scheduler komt uit `upstream/` (niet in git): `git clone -b <version>` en `git -C upstream apply ../patches/*.patch`, zoals
   de workflow doet. Past de patch niet op een nieuwe versie, dan faalt de bouw.
 - Logboek (`logboek.h`, test `test/logboek_test.cpp`): regels in 24 blokken in NVS (namespace `p1_log`), om de 5 min bewaard,

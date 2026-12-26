@@ -16,6 +16,8 @@ huis, de auto inbegrepen, onder een maximale piek in kW (capaciteitstarief).
   uit in de Solis-app.
 - **Prijsgrenzen:** optioneel nooit laden boven een maximumprijs, en zonder planning automatisch laden onder een
   lage prijs. Een planning kiest altijd de goedkoopste uren. In € per kWh marktprijs, zoals in de grafiek: zonder btw, marge en nettarief.
+- **Voeding:** gebruik een USB-adapter van 5 V en minstens 2 A met een korte kabel. Bij te weinig stroom mislukt een update; de
+  pagina meldt dat dan.
 - **Logboek:** wat het bordje de laatste week deed en waarom, te bekijken en te downloaden bij *Instellingen*. Zonder VIN,
   wifi of IP-adres, maar met laadtijden en verbruik: stuur het alleen naar wie je helpt.
 - **Demo:** <https://cgilis.github.io/tesla-charge/>, met voorbeeldgegevens en zonder bordje. Ook te openen met *Eerst een

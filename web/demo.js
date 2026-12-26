@@ -93,6 +93,7 @@
     const gepland = b.stand === "schedule" && !b.pauze ? b.vensters.filter((v) => v[1] > nu()) : [];
     const lijst = {
       "text_sensor/Charging status": status(),
+      "text_sensor/Update mislukt": "",
       "text_sensor/Laadpauze": b.pauze ? "1" : "0",
       "text_sensor/Charging mode": b.pauze ? "none" : autoNu() ? "now" : b.stand,
       "text_sensor/Charge windows": gepland.length ? `EUR;${gepland.map(([s, e]) => `${s},${e},${euro(s)}`).join(";")}` : "",
