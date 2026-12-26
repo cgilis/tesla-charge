@@ -35,6 +35,8 @@
       if (!r.ok) throw new Error(r.status);
     });
   const komma = (n, d) => n.toFixed(d).replace(".", ",");
+  // Prijzen per kWh staan overal in euro, met 2 cijfers na de komma. Het bordje rekent zelf in cent.
+  const euro = (n) => komma(Math.round(n * 100) / 100 || 0, 2);
 
   // --- Vertaling -------------------------------------------------------------------------------------------------
   const WOORDEN = {
@@ -206,10 +208,9 @@
   const dagen = (s) =>
     s.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow)\b/g, (d) => DAGEN_LANG[d])
       .replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/g, (d) => DAGEN[d]);
-  // Een prijs die alleen staat, is die van een venster in de planning: in cent, zoals de grafiek en de prijsgrenzen.
   const geld = (s) =>
-    s.replace(/^(-?\d+\.\d{3})[\u00a0 ]EUR\/kWh$/, (_, p) => `${(Number(p) * 100).toFixed(1).replace(".", ",")}\u00a0c/kWh`)
-      .replace(/(-?\d+)\.(\d+)[\u00a0 ]EUR\/kWh/g, "$1,$2\u00a0€/kWh").replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
+    s.replace(/(-?\d+(?:\.\d+)?)[\u00a0 ]EUR\/kWh/g, (_, p) => `${euro(Number(p))}\u00a0€/kWh`)
+      .replace(/(-?\d+)\.(\d{2})[\u00a0 ]EUR\b/g, "€\u00a0$1,$2");
   const eenheid = (e) =>
     e.replace("EUR with VAT per kWh", "€ incl. btw per kWh").replace(", without grid fees", ", zonder nettarieven");
   const PATRONEN = [
@@ -360,7 +361,7 @@
     grenzen.id = "p1-limits";
     grenzen.className = "card";
     const grensRij = (g) =>
-      `<div class="row"><span id="p1-${g.id}-label">${g.label}</span><span class="p1-grens"><input id="p1-${g.id}" inputmode="text" autocomplete="off" aria-label="${g.label}, in cent per kWh"><small>c/kWh</small>` +
+      `<div class="row"><span id="p1-${g.id}-label">${g.label}</span><span class="p1-grens"><input id="p1-${g.id}" inputmode="text" autocomplete="off" aria-label="${g.label}, in euro per kWh"><small>€/kWh</small>` +
       `<button type="button" class="p1-switch" id="p1-${g.id}-switch" role="switch" aria-checked="false" aria-labelledby="p1-${g.id}-label"><i></i></button></span></div>` +
       `<p class="note">${g.uitleg}</p>`;
     grenzen.innerHTML =
@@ -612,7 +613,7 @@
   ];
   const leesPrijs = (g) => {
     const t = $id(`p1-${g.id}`).value.trim().replace(",", ".");
-    return /^-?\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 10) / 10 : NaN;
+    return /^-?\d+(\.\d+)?$/.test(t) ? Math.round(Number(t) * 100) : NaN;
   };
   const staatAan = (g) => $id(`p1-${g.id}-switch`).getAttribute("aria-checked") === "true";
 
@@ -624,7 +625,7 @@
     };
     const [max, auto] = PRIJSGRENZEN;
     const v = leesPrijs(g);
-    if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -50 en 100 cent.");
+    if (!(v >= -50 && v <= 100)) return fout("Kies een prijs tussen -0,50 en 1,00 €/kWh.");
     const ander = g === max ? auto : max;
     if (aan && staatAan(ander) && !(leesPrijs(auto) < leesPrijs(max)))
       return fout("Niet bewaard: ‘automatisch laden onder’ moet lager zijn dan ‘nooit laden boven’.");
@@ -644,14 +645,14 @@
       if (velden)
         for (const g of PRIJSGRENZEN) {
           const [n, s] = await Promise.all([get(g.getal), get(g.schakel)]);
-          $id(`p1-${g.id}`).value = komma(parseFloat(n.value), 1);
+          $id(`p1-${g.id}`).value = euro(parseFloat(n.value) / 100);
           $id(`p1-${g.id}-switch`).setAttribute("aria-checked", String(s.value === true || s.state === "ON"));
         }
       const [nu, laag, hoog, bezig] = String((await get(GRENZEN)).value || "").split(";").map(Number);
       $id("p1-limits-sub").textContent =
         laag === undefined
           ? "Nog geen prijzen"
-          : `Nu ${komma(nu, 1)} c/kWh · tot nu bekend: ${komma(laag, 1)} tot ${komma(hoog, 1)}${bezig ? " · laadt nu automatisch" : ""}`;
+          : `Nu ${euro(nu / 100)} €/kWh · tot nu bekend: ${euro(laag / 100)} tot ${euro(hoog / 100)}${bezig ? " · laadt nu automatisch" : ""}`;
     } catch {}
   }
 
@@ -705,7 +706,7 @@
         if (i === 0) b.classList.add("now");
         b.style.height = isNaN(p) ? "0" : `${Math.max(3, ((p - min) / (max - min || 1)) * 100)}%`;
         const u = new Date(van * 1000).getHours();
-        b.title = `${u}u: ${isNaN(p) ? "onbekend" : komma(p, 1) + " c/kWh"}${laadt ? " · laden" : ""}`;
+        b.title = `${u}u: ${isNaN(p) ? "onbekend" : euro(p / 100) + " €/kWh"}${laadt ? " · laden" : ""}`;
         balken.appendChild(b);
       });
       const as = $id("p1-axis");

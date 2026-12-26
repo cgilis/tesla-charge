@@ -1,5 +1,5 @@
 diff --git a/scheduler/charger.h b/scheduler/charger.h
-index d36a116..c420bd6 100644
+index d36a116..a0ecc4e 100644
 --- a/scheduler/charger.h
 +++ b/scheduler/charger.h
 @@ -75,7 +75,10 @@ class Controller {
@@ -110,7 +110,7 @@ index d36a116..c420bd6 100644
          notify_car_start_ = hold_ != Hold::NOW;  // once per hold: from the car or the Tesla app
          hold_ = Hold::NOW;                       // leave it alone until unplugged
        }
-@@ -372,7 +423,9 @@ class Controller {
+@@ -372,20 +423,23 @@ class Controller {
        return;
      }
      if (schedule_.windows.empty()) {
@@ -121,11 +121,12 @@ index d36a116..c420bd6 100644
        return;
      }
      int windows = 0;
-@@ -380,12 +433,13 @@ class Controller {
+     for (const Window &w : schedule_.windows)
        windows += !w.spare();
      char text[128];
-     std::snprintf(text, sizeof(text), "%.0f to %.0f%% by %s; avg %.3f %s/kWh over %d window(s)", soc_, limit_,
+-    std::snprintf(text, sizeof(text), "%.0f to %.0f%% by %s; avg %.3f %s/kWh over %d window(s)", soc_, limit_,
 -                  format_day_hhmm(deadline_(now, settings), settings.standard_offset).c_str(), schedule_.avg_price,
++    std::snprintf(text, sizeof(text), "%.0f to %.0f%% by %s; avg %.2f %s/kWh over %d window(s)", soc_, limit_,
 +                  format_day_hhmm(deadline_(now, settings), settings.standard_offset).c_str(), schedule_.avg_market,
                    settings.currency, windows);
      n.title = "Tesla schedule created";
@@ -268,3 +269,79 @@ index cbb62b5..1a8bc62 100644
      text += part;
    }
    return text;
+diff --git a/test/scheduler_test.cpp b/test/scheduler_test.cpp
+index 848d3de..377a2bc 100644
+--- a/test/scheduler_test.cpp
++++ b/test/scheduler_test.cpp
+@@ -1501,7 +1501,7 @@ static void test_charges_only_in_the_cheap_window() {
+   // 01:30-05:00 local is the bottom of the night trough. The car needs 12.1 of its 14 slots, which
+   // average 21.2 EUR/MWh: (28+26+24+22+20+18+16+16+18+20+22+24 + 0.12*26) / 12.12.
+   CHECK_STR(run.messages[0].second.title, "Tesla schedule created");
+-  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.021 EUR/kWh over 1 window(s)");
++  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.02 EUR/kWh over 1 window(s)");
+ }
+ 
+ // A schedule that averages the warning price or more still charges, with a warning on the page and in its message.
+@@ -1518,7 +1518,7 @@ static void test_warns_of_a_dear_schedule() {
+   CHECK(dear.car.soc >= 79.9f);  // charged all the same
+   REQUIRE(dear.messages.size() == 1);
+   CHECK_STR(dear.messages[0].second.title, "Tesla schedule above warning price");
+-  CHECK_STR(dear.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.021 EUR/kWh over 1 window(s)");
++  CHECK_STR(dear.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.02 EUR/kWh over 1 window(s)");
+   CHECK(dear.messages[0].second.warning);
+   // From the plug-in until charged, as the schedule was made, though the quarter-hours left get dearer as it charges
+   const std::vector<std::string> card = {
+@@ -2264,7 +2264,7 @@ static void test_one_off_ready_by() {
+   const std::vector<Window> &windows = controller.schedule().windows;
+   CHECK(windows.size() == 2 && windows[1].start == SEP24_1700Z + 15 * HOUR);
+   REQUIRE(run.messages.size() == 1);
+-  CHECK_STR(run.messages[0].second.message, "40 to 100% by Sat 00:00; avg 0.026 EUR/kWh over 2 window(s)");
++  CHECK_STR(run.messages[0].second.message, "40 to 100% by Sat 00:00; avg 0.03 EUR/kWh over 2 window(s)");
+ 
+   const FakeTesla car = plugged_in();
+   Settings stale;
+@@ -2464,7 +2464,7 @@ static void test_plug_in_message_after_two_minutes() {
+                                                                                  c.plug_in();
+                                                                                }}});
+   REQUIRE(run.messages.size() == 1);
+-  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.021 EUR/kWh over 1 window(s)");
++  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.02 EUR/kWh over 1 window(s)");
+ }
+ 
+ static void test_plug_in_message_leaves_out_the_spare() {
+@@ -2474,7 +2474,7 @@ static void test_plug_in_message_leaves_out_the_spare() {
+   car.soc = 67;
+   const Run run = simulate(controller, car, SEP24_1700Z - 60, SEP24_1700Z + 180, {{SEP24_1700Z, &FakeTesla::plug_in}});
+   REQUIRE(run.messages.size() == 1);
+-  CHECK_STR(run.messages[0].second.message, "67 to 80% by Fri 07:00; avg 0.100 EUR/kWh over 1 window(s)");
++  CHECK_STR(run.messages[0].second.message, "67 to 80% by Fri 07:00; avg 0.10 EUR/kWh over 1 window(s)");
+ 
+   // Plugged in at 01:05, with 10 minutes of the first slot left, the car needs 05:00 too.
+   Controller late = with_prices(two_cheap_spells());
+@@ -2497,7 +2497,7 @@ static void test_plug_in_in_cet() {
+   const Run run = plug_in_at_8pm(cet);
+   CHECK(contains(run.statuses, "Charges at 00:30"));
+   REQUIRE(run.messages.size() == 1);
+-  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.021 SEK/kWh over 1 window(s)");
++  CHECK_STR(run.messages[0].second.message, "40 to 80% by Fri 07:00; avg 0.02 SEK/kWh over 1 window(s)");
+ }
+ 
+ static void test_plug_in_message_when_time_is_short() {
+@@ -2507,7 +2507,7 @@ static void test_plug_in_message_when_time_is_short() {
+   const Run short_time = plug_in_at_8pm(soon);
+   REQUIRE(short_time.messages.size() == 1);
+   CHECK_STR(short_time.messages[0].second.message,
+-            "40 to 80% by Thu 22:00; avg 0.190 EUR/kWh over 1 window(s)\nNot enough time to reach the limit");
++            "40 to 80% by Thu 22:00; avg 0.19 EUR/kWh over 1 window(s)\nNot enough time to reach the limit");
+ 
+   soon.ready_by_once = SEP24_1700Z + 13 * SLOT_SECONDS;  // 23:15: 13 slots store the 12.1 the car takes
+   const Run just = plug_in_at_8pm(soon);
+@@ -2527,7 +2527,7 @@ static void test_plug_in_message_when_time_is_short() {
+   from_67.soc = 67;
+   const Run exact = plug_in_at_8pm(big, from_67);
+   REQUIRE(exact.messages.size() == 1);
+-  CHECK_STR(exact.messages[0].second.message, "67 to 80% by Fri 00:00; avg 0.143 EUR/kWh over 1 window(s)");
++  CHECK_STR(exact.messages[0].second.message, "67 to 80% by Fri 00:00; avg 0.14 EUR/kWh over 1 window(s)");
+ 
+   soon.ready_by_once = SEP24_1700Z + 10 * 60;  // 20:10, within the quarter-hour of the plug-in
+   const Run no_time = plug_in_at_8pm(soon);
