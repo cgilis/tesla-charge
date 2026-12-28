@@ -612,7 +612,8 @@ interval:
               ESP_LOGI("solis", "Thuisbatterij: %s (%d%%, levert %d W, mag %.1f A ontladen)", NAAM[vorige], batterij.soc.load(),
                        batterij.ontladen_w.load(), batterij.grens / 10.0f);
             else if (vorige == (int) solis::Status::NIET_GEVONDEN)
-              ESP_LOGI("solis", "Thuisbatterij: omvormer niet gevonden, toestellen met poort 502 open: %d", batterij.open_poorten.load());
+              ESP_LOGI("solis", "Thuisbatterij: omvormer niet gevonden, toestellen met poort 502 open: %d %s", batterij.open_poorten.load(),
+                       batterij.verslag);
             else
               ESP_LOGI("solis", "Thuisbatterij: %s", NAAM[vorige]);
           }
