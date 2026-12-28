@@ -205,6 +205,25 @@ inline int update_na_start(int vlag, bool proef, bool ongeldig, int reden) {
 }
 
 inline Logboek boek;
+inline std::string (*klok)() = nullptr;  // de tijd voor een regel; leeg tot het logboek loopt
+
+// Een regel van de ESPHome-logger ("[I][p1:123]: tekst", met kleurcodes) in het logboek zetten.
+inline void melding(uint32_t nu, const std::string &tijd, bool waarschuwing, const std::string &regel) {
+  static std::mutex slot;
+  static std::string vorige;
+  static uint32_t vorige_op = 0;
+  const size_t p = regel.find("]: ");
+  std::string s = p == std::string::npos ? regel : regel.substr(p + 3);
+  s = s.substr(0, s.find('\033'));
+  if (s.find("laadstroom") != std::string::npos) return;  // te vaak: staat in de samenvatting per kwartier
+  {
+    std::lock_guard<std::mutex> l(slot);
+    if (s == vorige && nu - vorige_op < 900000) return;
+    vorige = s;
+    vorige_op = nu;
+  }
+  boek.regel(tijd, (waarschuwing ? "! " : "> ") + s);
+}
 inline Kwartier kwartier;
 
 }  // namespace logboek

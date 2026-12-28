@@ -138,6 +138,16 @@ esphome:
           logboek::boek.regel("---", nieuw ? "Bordje herstart met een nieuwe versie" : "Bordje herstart");
           logboek::boek.bewaar(millis(), true);
 
+# Voor het logboek: wat de scheduler, het lastbeheer en de Solis-code zelf melden. Andere onderdelen niet: die kunnen adressen
+# bevatten. Via on_message en niet via add_log_callback(): alleen zo reserveert ESPHome er een plaats voor.
+logger:
+  on_message:
+    - level: INFO
+      then:
+        - lambda: |-
+            if (logboek::klok == nullptr || (strcmp(tag, "scheduler") && strcmp(tag, "p1") && strcmp(tag, "solis"))) return;
+            logboek::melding(millis(), logboek::klok(), level <= ESPHOME_LOG_LEVEL_WARN, message);
+
 text:
   - platform: template
     id: p1_ip_text
@@ -425,29 +435,7 @@ interval:
             return std::string(buf);
           };
 
-          // Wat de scheduler, het lastbeheer en de Solis-code zelf melden. Andere onderdelen niet: die kunnen adressen bevatten.
-          static bool luistert = false;
-          if (!luistert) {
-            luistert = true;
-            logger::global_logger->add_log_callback(nullptr, [](void *, uint8_t level, const char *tag, const char *m, size_t n) {
-              if (level > ESPHOME_LOG_LEVEL_INFO || (strcmp(tag, "scheduler") && strcmp(tag, "p1") && strcmp(tag, "solis"))) return;
-              std::string s(m, n);
-              const size_t p = s.find("]: ");
-              if (p != std::string::npos) s = s.substr(p + 3);
-              s = s.substr(0, s.find('\033'));
-              if (s.find("laadstroom") != std::string::npos) return;  // te vaak: staat in de samenvatting per kwartier
-              static std::mutex slot;
-              static std::string vorige;
-              static uint32_t vorige_op = 0;
-              {
-                std::lock_guard<std::mutex> l(slot);
-                if (s == vorige && millis() - vorige_op < 900000) return;
-                vorige = s;
-                vorige_op = millis();
-              }
-              logboek::boek.regel(tijd(), (level <= ESPHOME_LOG_LEVEL_WARN ? "! " : "> ") + s);
-            });
-          }
+          logboek::klok = tijd;  // vanaf nu ook de meldingen van logger: on_message
 
           for (auto *s : App.get_text_sensors()) {
             const std::string n = s->get_name().c_str();
@@ -591,23 +579,24 @@ interval:
           // Tijdens een laadpauze mag de batterij het huis helpen, maar dat vermogen valt weg zodra de auto weer laadt.
           batterij.volg = piek::laadpauze.bezig();
           id(p1_batterij_w) = aan && t - batterij.gelezen_op < 300000 ? (float) batterij.ontladen_w : 0.0f;
-          eigen_ip = 0;
+          uint32_t adres = 0;
           if (network::is_connected())
-            for (auto &a : wifi::global_wifi_component->get_ip_addresses())
-              if (a.is_ip4()) eigen_ip = ((esp_ip4_addr_t) a).addr;
+            for (auto &a : wifi::global_wifi_component->get_ip_addresses())  // altijd 5 vakjes, de meeste leeg
+              if (adres == 0 && a.is_set() && a.is_ip4()) adres = ((esp_ip4_addr_t) a).addr;
+          eigen_ip = adres;
 
           // Na een herstart weet het bordje pas na een paar minuten of de auto laadt: zo lang niets veranderen.
           if (!gestart && (t > 180000 || vast)) {
-            gestart = true;
             if (!flash.open()) {
               ESP_LOGE("solis", "Flashgeheugen niet beschikbaar: de batterij wordt niet vastgehouden");
             } else {
-              xTaskCreate([](void *) {
+              gestart = xTaskCreate([](void *) {
                 for (;;) {
                   batterij.stap(aan, vast, eigen_ip, millis());
                   vTaskDelay(pdMS_TO_TICKS(3000));
                 }
-              }, "solis", 6144, nullptr, 1, nullptr);
+              }, "solis", 6144, nullptr, 1, nullptr) == pdPASS;
+              if (!gestart) ESP_LOGE("solis", "Te weinig geheugen: de batterij wordt niet vastgehouden");
             }
           }
 
@@ -619,7 +608,14 @@ interval:
           static int vorige = -1;
           if (vorige != (int) batterij.status.load()) {
             vorige = (int) batterij.status.load();
-            ESP_LOGI("solis", "Status;ip;SOC;ontladen W;max A: %s", buf);
+            static const char *const NAAM[] = {"uit", "omvormer zoeken", "omvormer niet gevonden", "omvormer gevonden",
+                                               "vastgehouden", "levert toch", "stond al op 0 A", "vasthouden mislukt",
+                                               "terugzetten mislukt"};  // enum Status in solis.h
+            if (batterij.grens >= 0)
+              ESP_LOGI("solis", "Thuisbatterij: %s (%d%%, levert %d W, mag %.1f A ontladen)", NAAM[vorige], batterij.soc.load(),
+                       batterij.ontladen_w.load(), batterij.grens / 10.0f);
+            else
+              ESP_LOGI("solis", "Thuisbatterij: %s", NAAM[vorige]);
           }
           if (id(p1_solis).state != buf) id(p1_solis).publish_state(buf);
 

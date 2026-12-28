@@ -103,6 +103,14 @@ int main() {
   CHECK(update_na_start(1, false, true, 4) == 104);    // opnieuw geprobeerd, nu een crash
   CHECK(update_na_start(109, false, false, 3) == 0);
   CHECK(update_na_start(0, false, true, 3) == 100);    // van voor deze versie: reden onbekend
+  // meldingen van de logger
+  melding(1000, "10:00:00", false, "\033[0;32m[I][solis:622]: Thuisbatterij: omvormer gevonden\033[0m");
+  melding(2000, "10:00:01", false, "[I][solis:622]: Thuisbatterij: omvormer gevonden");
+  melding(3000, "10:00:02", false, "[I][p1:700]: Afname 4.00 kW, laadstroom 5 -> 6 A");
+  melding(4000, "10:00:03", true, "[W][p1:314]: Geen HomeWizard P1-meter gevonden op het netwerk");
+  std::string alles;
+  boek.lees([&](const std::string &d) { alles += d; });
+  CHECK(alles == "10:00:00 > Thuisbatterij: omvormer gevonden\n10:00:03 ! Geen HomeWizard P1-meter gevonden op het netwerk\n");
   std::printf(fouten ? "%d fout\n" : "logboek in orde\n", fouten);
   return fouten != 0;
 }

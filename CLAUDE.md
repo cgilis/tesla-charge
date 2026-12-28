@@ -31,6 +31,8 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
   mislukt", de kaart Update beschikbaar en het logboek tonen ze.
 - De scheduler komt uit `upstream/` (niet in git): `git clone -b <version>` en `git -C upstream apply ../patches/*.patch`, zoals
   de workflow doet. Past de patch niet op een nieuwe versie, dan faalt de bouw.
+- Meldingen van de ESPHome-logger opvangen: via `logger: on_message`. `add_log_callback()` uit een lambda reserveert geen plaats
+  en wordt stil genegeerd als de lijst vol is.
 - Logboek (`logboek.h`, test `test/logboek_test.cpp`): regels in 24 blokken in NVS (namespace `p1_log`), om de 5 min bewaard,
   goed voor ongeveer een week. `GET /logboek`; op de pagina bij Instellingen. Er staat in: herstart met reden, status, stand,
   planning, stekker, instellingen, laadpauze, verbindingen, meldingen van scheduler/p1/solis en per kwartier het gemiddelde
@@ -63,6 +65,8 @@ Omvormer Solis S6-EH3P10K2-H, datalogger S2-WL-ST: vast in de firmware, de gebru
 Switch "Batterij vasthouden" (standaard uit) zet tijdens het laden de max. ontlaadstroom
 (holding 43118, 0,1 A) op 0 en daarna de oude waarde terug, via Modbus TCP poort 502.
 
+- `get_ip_addresses()` geeft altijd 5 vakjes terug, de meeste leeg, en zonder IPv6 is `is_ip4()` ook voor een leeg vakje waar:
+  altijd `is_set()` controleren. Tot p1.21 kreeg `stap()` daardoor adres 0 en zocht het bordje nooit.
 - Datalogger zelf gezocht: het /24-netwerk op poort 502, en alleen als de batterijregisters
   (input 33135-33150) en 43118 kloppen. IP en oude waarde staan in NVS (namespace `p1_solis`).
 - Alleen schrijven bij begin en einde van het laden (functie 6), oude waarde eerst in NVS,
