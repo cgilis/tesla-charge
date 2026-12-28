@@ -355,7 +355,7 @@
       '<div class="p1-tiles"><div class="p1-tile"><span>Nu van het net</span><strong id="p1-grid">–</strong> <small>kW</small></div>' +
       '<div class="p1-tile"><span>Max piek</span><strong id="p1-peak-now">–</strong> <small>kW</small></div></div>' +
       '<div class="p1-meter"><div id="p1-fill"></div></div>' +
-      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Is dat niet genoeg, dan pauzeert hij. Op drie fasen laadt een Tesla minstens zo’n 3,5 kW: zet de piek daar ruim boven.</p>' +
+      '<p class="note">Huis en auto samen blijven onder de piek. Verbruikt het huis meer, dan laadt de auto trager. Is dat niet genoeg, dan pauzeert hij. Op drie fasen laadt de auto minstens zo’n 2 kW: zet de piek daar ruim boven.</p>' +
       '<div id="p1-edit" hidden>' +
       '<label class="row"><span>Max piek (kW)</span><input id="p1-peak" inputmode="decimal" placeholder="5,0"></label>' +
       '<label class="row"><span>HomeWizard IP</span><input id="p1-ip" inputmode="decimal" placeholder="zoeken"></label>' +
@@ -592,12 +592,14 @@
   async function laadBatterij() {
     const [s, t] = await Promise.all([get(BATTERIJ), get(SOLIS)]);
     const aan = s.value === true || s.state === "ON";
-    const [status, ip, soc, watt, ampere] = String(t.value || "0").split(";");
+    const [status, ip, soc, watt, ampere, open] = String(t.value || "0").split(";");
     const stand = `batterij ${soc}%, mag ${komma(Number(ampere), 1)} A ontladen`;
     const TEKST = [
       aan ? "Nog niet nagekeken. Na een herstart duurt dat enkele minuten." : "",
       "De omvormer zoeken op het netwerk …",
-      "Omvormer niet gevonden. Staat Modbus TCP aan op de stick, en hangt die op hetzelfde netwerk?",
+      Number(open) > 0
+        ? "Omvormer niet gevonden. Er is wel een toestel met Modbus TCP, maar het antwoordt niet zoals een Solis."
+        : "Omvormer niet gevonden: geen enkel toestel op dit netwerk staat open voor Modbus TCP. Zet dat aan op de stick, en hang die op hetzelfde netwerk als het bordje.",
       `Omvormer gevonden op ${ip}: ${stand}.`,
       `De batterij wordt nu vastgehouden (${soc}%).`,
       `Opgelet: de ontlaadstroom staat op 0, maar de batterij levert nog ${watt} W. Staat Solis AI of Smart Strategy uit in de Solis-app?`,

@@ -258,14 +258,11 @@ globals:
     type: int
     restore_value: true
     initial_value: "-1"
-  - id: p1_auto_min_w   # wat de auto op 5 A vraagt
+  - id: p1_auto_min_w   # wat de auto op zijn minimum vraagt
     type: float
     initial_value: "3450"
   - id: p1_batterij_w   # wat de thuisbatterij levert en tijdens het laden niet meer mag leveren
     type: float
-    initial_value: "0"
-  - id: p1_laatste_verhoging
-    type: uint32_t
     initial_value: "0"
   - id: p1_doel_a
     type: int
@@ -407,7 +404,7 @@ interval:
             id(p1_netto_w) = watt;
             id(p1_laatste_meting) = millis();
             auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
-            logboek::kwartier.meting(millis(), id(p1_afname_w), sm->is_charging() ? sm->get_charging_amps() : 0);
+            logboek::kwartier.meting(millis(), id(p1_afname_w), sm->is_charging() ? piek::laadstroom.nu((int) std::lround(sm->get_charging_amps())) : 0);
             id(p1_regel_laadstroom).execute();
           } else if (!laden && !std::isnan(id(p1_afname_w)) && millis() - id(p1_laatste_meting) > 90000) {
             id(p1_afname_w) = NAN;     // geen oude meting tonen
@@ -488,7 +485,7 @@ interval:
                 if (s->get_name() == "Battery" && s->has_state()) soc = s->state;
               b.regel(nu, "Kwartier: " + logboek::kwartier.sluit() + ", batterij auto " + getal("%.0f%%", soc) + ", prijs " +
                               getal("%.2f €/kWh", id(scheduler_id).controller().market_at(kwart * 900)) +
-                              (id(p1_batterij_vast).state ? ", thuisbatterij levert " + getal("%.0f W", id(p1_batterij_w)) : ""));
+                              (id(p1_solis).state.find_first_of("345") == 0 ? ", thuisbatterij levert " + getal("%.0f W", id(p1_batterij_w)) : ""));
             }
             kwart = k;
           }
@@ -602,9 +599,9 @@ interval:
 
           const uint32_t ip = batterij.ip;
           char buf[64];
-          snprintf(buf, sizeof(buf), "%d;%u.%u.%u.%u;%d;%d;%.1f", (int) batterij.status.load(),
+          snprintf(buf, sizeof(buf), "%d;%u.%u.%u.%u;%d;%d;%.1f;%d", (int) batterij.status.load(),
                    (unsigned) (ip & 255), (unsigned) (ip >> 8 & 255), (unsigned) (ip >> 16 & 255), (unsigned) (ip >> 24),
-                   batterij.soc.load(), batterij.ontladen_w.load(), batterij.grens / 10.0f);
+                   batterij.soc.load(), batterij.ontladen_w.load(), batterij.grens / 10.0f, batterij.open_poorten.load());
           static int vorige = -1;
           if (vorige != (int) batterij.status.load()) {
             vorige = (int) batterij.status.load();
@@ -614,6 +611,8 @@ interval:
             if (batterij.grens >= 0)
               ESP_LOGI("solis", "Thuisbatterij: %s (%d%%, levert %d W, mag %.1f A ontladen)", NAAM[vorige], batterij.soc.load(),
                        batterij.ontladen_w.load(), batterij.grens / 10.0f);
+            else if (vorige == (int) solis::Status::NIET_GEVONDEN)
+              ESP_LOGI("solis", "Thuisbatterij: omvormer niet gevonden, toestellen met poort 502 open: %d", batterij.open_poorten.load());
             else
               ESP_LOGI("solis", "Thuisbatterij: %s", NAAM[vorige]);
           }
@@ -625,7 +624,7 @@ interval:
       - lambda: |-
           auto *sm = id(tesla_ble_vehicle_id).get_state_manager();
           uint32_t t = millis();
-          if (!sm->is_charging()) { id(p1_laden_sinds) = 0; return; }
+          if (!sm->is_charging()) { id(p1_laden_sinds) = 0; piek::laadstroom.gestuurd(t, 0); return; }
           if (id(p1_laden_sinds) == 0) id(p1_laden_sinds) = t;
           uint32_t ref = std::max(id(p1_laatste_meting), id(p1_laden_sinds));
           if (t - ref < 30000) return;
@@ -634,6 +633,7 @@ interval:
           if (std::lround(sm->get_charging_amps()) > ${vangnet_a}) {
             ESP_LOGW("p1", "Geen meting van de HomeWizard sinds %u s, laadstroom naar %d A", (t - ref) / 1000, ${vangnet_a});
             id(p1_doel_a) = ${vangnet_a};
+            piek::laadstroom.gestuurd(t, ${vangnet_a});
           }
       - if:
           condition:
@@ -657,25 +657,23 @@ script:
           auto *cc = sm->get_sensor("charger_current");
           if (cc != nullptr && cc->has_state() && !std::isnan(cc->state)) auto_a = cc->state;
 
-          // Ruimte onder de max piek, omgerekend naar ampère per fase waarop de auto laadt.
           int fasen = 1;
           auto *ph = sm->get_sensor("charger_phases");
           if (ph != nullptr && ph->has_state() && ph->state >= 1 && ph->state <= 3) fasen = (int) ph->state;
           if (fasen == 2) fasen = 3;  // zo melden sommige Tesla's driefasig laden
-          float ruimte = (id(p1_max_piek_instelling).state * 1000.0f - afname) / (230.0f * fasen);
-
-          int doel = (int) std::floor(auto_a + ruimte);
-          int nu = (int) std::lround(sm->get_charging_amps());
-          doel = std::max(5, std::min(doel, 32));   // Tesla laadt niet onder 5 A
-          uint32_t t = millis();
+          const uint32_t t = millis();
+          const float piek_w = id(p1_max_piek_instelling).state * 1000.0f;
+          const int gemeld = (int) std::lround(sm->get_charging_amps());
+          const int nu = piek::laadstroom.nu(gemeld);
+          const int doel = piek::laadstroom.kies(t, gemeld, auto_a, afname, piek_w, fasen);  // 0: zo laten
           // Al op het minimum en toch te lang boven de piek: pauzeren. De scheduler stopt de auto en onthoudt "geen
           // planning"; wat er nu geldt, komt na de pauze terug.
           auto &c = id(scheduler_id).controller();
-          id(p1_auto_min_w) = 5 * 230.0f * fasen;
-          if (piek::laadpauze.laadt(t, id(p1_netto_w), nu <= 5 && doel <= 5, id(p1_max_piek_instelling).state * 1000.0f) ==
-                  piek::Actie::PAUZEER &&
+          const int min_a = piek::Laadstroom::minimum(fasen);
+          id(p1_auto_min_w) = min_a * 230.0f * fasen;
+          if (piek::laadpauze.laadt(t, id(p1_netto_w), piek::laadstroom.op_minimum(), piek_w) == piek::Actie::PAUZEER &&
               (c.held_mode() != 2 || c.auto_charging())) {
-            ESP_LOGI("p1", "Afname %.2f kW met de auto op 5 A: laadpauze", afname / 1000.0f);
+            ESP_LOGI("p1", "Afname %.2f kW met de auto op %d A: laadpauze", afname / 1000.0f, min_a);
             id(p1_pauze_mode) = c.held_mode();
             piek::laadpauze.begin(t);
             c.suspend_auto(true);
@@ -683,16 +681,7 @@ script:
             id(scheduler_id).update();
             return;
           }
-          if (doel < nu) {
-            // Omlaag: meteen.
-          } else if (doel > nu) {
-            // Omhoog: hoogstens om de 30 s, en per keer max 2 A.
-            if (t - id(p1_laatste_verhoging) < 30000) return;
-            doel = std::min(doel, nu + 2);
-            id(p1_laatste_verhoging) = t;
-          } else {
-            return;
-          }
+          if (doel == 0) return;
           ESP_LOGI("p1", "Afname %.2f kW, laadstroom %d -> %d A", afname / 1000.0f, nu, doel);
           id(p1_doel_a) = doel;
       - if:
@@ -744,7 +733,7 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
 
 text_sensor:
-  # Wat het bordje van de Solis weet, voor de pagina: "<status>;<ip>;<SOC %>;<ontladen W>;<max. ontlaadstroom A>".
+  # Wat het bordje van de Solis weet, voor de pagina: "<status>;<ip>;<SOC %>;<ontladen W>;<max. ontlaadstroom A>;<toestellen met poort 502 open>".
   # De statusnummers staan in solis.h (enum Status), de teksten in web/ui.js.
   - platform: template
     id: p1_solis
