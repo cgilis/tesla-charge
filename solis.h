@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -69,6 +70,11 @@ class Modbus {
 
   bool open() const { return fd_ >= 0; }
 
+  // Waarom de laatste vraag mislukte: > 0 is de foutcode van het toestel zelf, de verbinding blijft dan open.
+  enum Fout : int { GEEN = 0, VERBROKEN = -1, STIL = -2, VREEMD = -3 };
+  int fout() const { return fout_; }
+  const uint8_t *kop() const { return kop_; }  // het begin van het laatste antwoord, voor het logboek
+
   // functie 3: holding registers, functie 4: input registers
   bool lees(uint8_t functie, uint16_t adres, uint16_t aantal, uint16_t *uit) {
     uint8_t data[2 + 2 * 32];
@@ -111,8 +117,10 @@ class Modbus {
   }
   bool ontvang_(uint8_t *doel, int n) {
     while (n > 0) {
+      fout_ = STIL;
       if (!wacht_(POLLIN)) return false;
       const int r = recv(fd_, doel, n, 0);
+      fout_ = VERBROKEN;
       if (r <= 0) return false;
       doel += r;
       n -= r;
@@ -123,15 +131,28 @@ class Modbus {
   // een laat antwoord nooit bij een volgende vraag terechtkomt.
   int vraag_(uint8_t functie, uint16_t adres, uint16_t waarde, uint8_t *data, int max) {
     if (fd_ < 0) return -1;
+    fout_ = VERBROKEN;
+    std::memset(kop_, 0, sizeof(kop_));
     const uint16_t nr = ++nr_;
     const uint8_t uit[12] = {uint8_t(nr >> 8), uint8_t(nr), 0, 0, 0, 6, 1, functie,
                              uint8_t(adres >> 8), uint8_t(adres), uint8_t(waarde >> 8), uint8_t(waarde)};
-    uint8_t kop[8];
-    if (send(fd_, uit, sizeof(uit), 0) == (int) sizeof(uit) && ontvang_(kop, sizeof(kop))) {
+    uint8_t *const kop = kop_;
+    if (send(fd_, uit, sizeof(uit), 0) == (int) sizeof(uit) && ontvang_(kop, sizeof(kop_))) {
       const int n = (kop[4] << 8 | kop[5]) - 2;
-      if ((kop[0] << 8 | kop[1]) == nr && kop[2] == 0 && kop[3] == 0 && kop[6] == 1 && kop[7] == functie && n > 0 &&
-          n <= max && ontvang_(data, n))
-        return n;
+      const bool van_ons = (kop[0] << 8 | kop[1]) == nr && kop[2] == 0 && kop[3] == 0 && kop[6] == 1;
+      if (van_ons && kop[7] == functie && n > 0 && n <= max) {
+        if (ontvang_(data, n)) {
+          fout_ = GEEN;
+          return n;
+        }
+      } else if (van_ons && kop[7] == (functie | 0x80) && n == 1) {
+        if (ontvang_(data, 1) && data[0] != 0) {
+          fout_ = data[0];
+          return -1;
+        }
+      } else {
+        fout_ = VREEMD;
+      }
     }
     sluit_();
     return -1;
@@ -143,6 +164,8 @@ class Modbus {
 
   int fd_{-1};
   int timeout_ms_;
+  int fout_{GEEN};
+  uint8_t kop_[8]{};
   uint16_t nr_{0};
 };
 
@@ -159,6 +182,8 @@ class Batterij {
   std::atomic<int> grens{-1};  // laatst gelezen ontlaadstroom, 0,1 A
   std::atomic<uint32_t> gelezen_op{0};  // wanneer soc en ontladen_w gelezen zijn (nu van stap())
   std::atomic<int> open_poorten{0};     // bij het laatste zoeken: toestellen met poort 502 open
+  // Wat die toestellen antwoordden. Alleen lezen net nadat status NIET_GEVONDEN geworden is.
+  char verslag[160]{};
   std::atomic<bool> volg{false};        // elke minuut uitlezen in plaats van om de 15: tijdens een laadpauze
 
   // Elke paar seconden, vanuit een eigen taak. aan: de schakelaar; vast: de auto laadt; eigen_ip: van het bordje, 0
@@ -288,7 +313,14 @@ class Batterij {
 
   bool lees_batterij_(Modbus &m) {
     uint16_t r[AANTAL_BATTERIJ];
-    if (!m.lees(4, REG_BATTERIJ, AANTAL_BATTERIJ, r)) return false;
+    if (!m.lees(4, REG_BATTERIJ, AANTAL_BATTERIJ, r)) {
+      // Sommige toestellen weigeren een blok met een onbekend register erin: dan stuk voor stuk.
+      if (m.fout() <= 0 || !m.lees(4, REG_BATTERIJ, 1, r) || !m.lees(4, REG_BATTERIJ + 4, 1, r + 4) ||
+          !m.lees(4, REG_BATTERIJ + 14, 2, r + 14))
+        return false;
+    }
+    richting_ = r[0];
+    lading_ = r[4];
     if (r[0] > 1 || r[4] > 100) return false;  // geen Solis met batterij
     soc = r[4];
     const int32_t w = int32_t(uint32_t(r[14]) << 16 | r[15]);
@@ -298,9 +330,32 @@ class Batterij {
 
   // Elk adres van het eigen netwerk (/24) op poort 502 proberen, 6 tegelijk, en kijken of er een Solis antwoordt.
   // Geeft de verbinding terug waarmee hij gevonden is, zodat er niet meteen een tweede nodig is.
+  bool is_solis_(Modbus &m) {
+    uint16_t w;
+    richting_ = lading_ = -1;
+    return lees_batterij_(m) && m.lees(3, REG_MAX_ONTLADEN, 1, &w);
+  }
+
+  // Voor het logboek: alleen het laatste deel van het IP-adres, en wat er misliep.
+  void beschrijf_(uint32_t adres, const Modbus &m) {
+    const size_t l = std::strlen(verslag);
+    char wat[80];
+    const uint8_t *k = m.kop();
+    if (m.fout() == Modbus::VERBROKEN) std::snprintf(wat, sizeof(wat), "verbreekt de verbinding");
+    else if (m.fout() == Modbus::STIL) std::snprintf(wat, sizeof(wat), "antwoordt niet");
+    else if (m.fout() == Modbus::VREEMD)
+      std::snprintf(wat, sizeof(wat), "vreemd antwoord %02x %02x %02x %02x %02x %02x %02x %02x", k[0], k[1], k[2], k[3], k[4],
+                    k[5], k[6], k[7]);
+    else if (m.fout() > 0) std::snprintf(wat, sizeof(wat), "Modbus-fout %d", m.fout());
+    else std::snprintf(wat, sizeof(wat), "geen batterijgegevens");
+    std::snprintf(verslag + l, sizeof(verslag) - l, "%s.%u %s (%d/%d)", l ? ", " : "", (unsigned) (ntohl(adres) & 255), wat,
+                  richting_, lading_);
+  }
+
   std::unique_ptr<Modbus> zoek_(uint32_t eigen_ip, uint32_t &gevonden) {
     const uint32_t eigen = ntohl(eigen_ip), net = eigen & 0xFFFFFF00;
     int gezien = 0;
+    verslag[0] = 0;
     for (uint32_t van = 1; van < 255; van += 6) {
       pollfd p[6];
       uint32_t adres[6];
@@ -322,8 +377,18 @@ class Batterij {
           close(p[i].fd);
       }
       for (int i = 0; i < n; i++) {
-        uint16_t w;
-        if (open[i] && lees_batterij_(*open[i]) && open[i]->lees(3, REG_MAX_ONTLADEN, 1, &w)) {
+        if (!open[i]) continue;
+        bool solis = is_solis_(*open[i]);
+        if (!solis && !open[i]->open()) {  // verbroken of stil: na een adempauze nog één keer
+          pauze_(3000);
+          auto opnieuw = std::make_unique<Modbus>(adres[i], poort_, timeout_ms_);
+          if (opnieuw->open()) {
+            open[i] = std::move(opnieuw);
+            solis = is_solis_(*open[i]);
+          }
+        }
+        if (!solis) beschrijf_(adres[i], *open[i]);
+        if (solis) {
           gevonden = adres[i];
           open_poorten = gezien;
           return std::move(open[i]);
@@ -340,6 +405,7 @@ class Batterij {
   int timeout_ms_;
   bool begonnen_{false}, vast_{false}, aan_{false};
   int pogingen_{0}, fouten_{0};
+  int richting_{-1}, lading_{-1};  // zoals gelezen, voor het logboek
   uint32_t volgende_{0}, geschreven_op_{0};
 };
 

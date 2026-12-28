@@ -1,6 +1,8 @@
 // Test solis.h tegen een nagebootste omvormer: g++ -std=c++17 -pthread test/solis_test.cpp -o /tmp/t && /tmp/t
 #include "../solis.h"
 
+#include <cstring>
+
 #include <cstdio>
 #include <thread>
 
@@ -10,7 +12,7 @@ static int fouten = 0;
 
 struct NepOmvormer {
   std::atomic<int> grens{500}, schrijfacties{0}, richting{1}, vermogen{0}, soc{60}, verbindingen{0};
-  std::atomic<bool> negeert{false}, stil{false}, geen_antwoord_op_schrijven{false};
+  std::atomic<bool> negeert{false}, stil{false}, geen_antwoord_op_schrijven{false}, geen_blok{false}, eerste_dicht{false}, ander_nr{false};
   int fd, poort;
   NepOmvormer() {
     fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -28,8 +30,9 @@ struct NepOmvormer {
         verbindingen++;
         uint8_t v[12];
         while (recv(c, v, 12, MSG_WAITALL) == 12) {
-          if (stil) break;
+          if (stil || (eerste_dicht && verbindingen == 1)) break;
           int f = v[7], adres = v[8] << 8 | v[9], w = v[10] << 8 | v[11];
+          if (ander_nr) v[0] ^= 0x55;
           uint8_t u[80] = {v[0], v[1], 0, 0, 0, 0, 1, (uint8_t) f};
           int n = 0;
           if (f == 6 && adres == 43118) {
@@ -38,12 +41,16 @@ struct NepOmvormer {
             if (geen_antwoord_op_schrijven) break;
             memcpy(u + 8, v + 8, 4);
             n = 4;
-          } else if ((f == 3 && adres == 43118 && w == 1) || (f == 4 && adres == 33135 && w == 16)) {
+          } else if ((f == 3 && adres == 43118 && w == 1) || (f == 4 && adres == 33135 && w == 16 && !geen_blok)) {
             u[8] = 2 * w;
             n = 1 + 2 * w;
             auto zet = [&](int i, int x) { u[9 + 2 * i] = x >> 8; u[10 + 2 * i] = x; };
             if (f == 3) zet(0, grens);
             else { zet(0, richting); zet(4, soc); zet(15, vermogen); }
+          } else if (geen_blok && f == 4 && w <= 2) {
+            u[8] = 2 * w;
+            n = 1 + 2 * w;
+            u[8 + 2 * w] = adres == 33135 ? richting : adres == 33139 ? soc : vermogen;
           } else {
             u[7] |= 0x80;
             u[8] = 2;
@@ -153,7 +160,26 @@ int main() {
     NepOmvormer &n = *new NepOmvormer; n.soc = 5000; NepOpslag o; auto &b = *maak(o, n);
     b.stap(true, true, IK, 0);
     CHECK(b.status == Status::NIET_GEVONDEN && n.schrijfacties == 0);
-    CHECK(b.open_poorten >= 1);
+    CHECK(b.open_poorten >= 1 && strstr(b.verslag, ".77 geen batterijgegevens (1/5000)"));
+  }
+  {  // weigert een blok registers: stuk voor stuk lezen, op dezelfde verbinding
+    NepOmvormer &n = *new NepOmvormer; n.geen_blok = true; n.vermogen = 90; NepOpslag o; auto &b = *maak(o, n);
+    b.stap(true, false, IK, 0);
+    CHECK(b.status == Status::KLAAR && b.soc == 60 && b.ontladen_w == 90 && n.verbindingen == 1);
+  }
+  {  // verbreekt de eerste verbinding: nog één keer proberen
+    NepOmvormer &n = *new NepOmvormer; n.eerste_dicht = true; NepOpslag o; auto &b = *maak(o, n);
+    b.stap(true, false, IK, 0);
+    CHECK(b.status == Status::KLAAR && n.verbindingen == 2);
+  }
+  {  // blijft verbreken, of antwoordt vreemd: dat komt in het verslag
+    NepOmvormer &n = *new NepOmvormer; n.stil = true; NepOpslag o; auto &b = *maak(o, n);
+    b.stap(true, false, IK, 0);
+    CHECK(b.status == Status::NIET_GEVONDEN && strstr(b.verslag, ".77 verbreekt de verbinding"));
+    NepOmvormer &m = *new NepOmvormer; m.ander_nr = true; NepOpslag q; auto &c = *maak(q, m);
+    c.stap(true, true, IK, 0);
+    CHECK(c.status == Status::NIET_GEVONDEN && strstr(c.verslag, ".77 vreemd antwoord") && m.schrijfacties == 0);
+    printf("%s | %s\n", b.verslag, c.verslag);
   }
   {  // laadpauze: elke minuut lezen wat de batterij levert, zonder te schrijven
     NepOmvormer &n = *new NepOmvormer; NepOpslag o; auto &b = *maak(o, n);
