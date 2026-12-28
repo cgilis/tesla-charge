@@ -70,7 +70,7 @@
   }
 
   // Zoals het bordje: te weinig ruimte voor de auto op zijn minimum is een laadpauze (hier zonder wachttijd)
-  const AUTO_MIN = 3.45;
+  const AUTO_MIN = 2.07;
 
   function status() {
     if (b.pauze) return "No schedule";
@@ -146,7 +146,7 @@
       "23:00:05 > Start charging (Starting)",
       "23:00:25 Auto: Charging",
       "23:15:00 Kwartier: net gem 4.62 kW, max 4.98 kW, auto 5-6 A, batterij auto 47%, prijs 0.10 €/kWh",
-      "23:21:35 > Afname 6.31 kW met de auto op 5 A: laadpauze",
+      "23:21:35 > Afname 6.31 kW met de auto op 3 A: laadpauze",
       "23:21:35 Laadpauze: ja",
       "23:21:40 Auto: Stopped",
       "23:32:10 > Laadpauze voorbij: weer ruimte onder de max piek",

@@ -15,11 +15,13 @@ Eigen build van de [ESPHome Tesla BLE Scheduler](https://github.com/zygimantas/e
 
 - Max piek (kW), number "Max piek": het bordje houdt `active_power_w` (afname; injectie
   telt als 0) onder die piek door de laadstroom te regelen. Omlaag meteen, omhoog
-  max 2 A per 30 s, nooit onder 5 A (Tesla-minimum; op 3 fasen ~3,5 kW).
-- Laadpauze (`piek.h`, test `test/piek_test.cpp`): zit de auto op 5 A en is het gemiddelde van 2 min nog boven de piek,
+  max 2 A per 30 s, nooit onder 3 A op 3 fasen (~2,1 kW) of 5 A op 1 fase. Onder 5 A stuurt
+  `piek::Laadstroom` alles twee keer en telt wat er gevraagd is: de auto weigert de eerste keer vaak en meldt soms 5 A
+  (vehicle-command #256, esphome-tesla-ble #77).
+- Laadpauze (`piek.h`, test `test/piek_test.cpp`): zit de auto op zijn minimum en is het gemiddelde van 2 min nog boven de piek,
   dan stopt het laden via `controller().stop_charging()`; de oude stand (planning of nu laden) staat in
   `p1_pauze_mode` (flash) en komt terug met `restore_mode()`. Hervatten na minstens 10 min, als huis + thuisbatterij +
-  auto op 5 A onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
+  auto op zijn minimum onder de piek past. Kiest de bewoner zelf iets, dan vervalt de pauze. 1 fase kan het bordje niet kiezen.
 - Prijsgrenzen (`patches/prijsgrenzen.patch` op de scheduler, test `test/prijs_test.cpp`): numbers "Max prijs" en
   "Automatisch laden onder" (c/kWh marktprijs, zoals de grafiek en de vensters op de pagina; de planner zelf kiest op `total_price()`), elk met een schakelaar, standaard uit. Boven de
   max plant en laadt het bordje niet, ook niet zonder prijzen of batterijstand; Nu laden en een start in de Tesla-app gaan

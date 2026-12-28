@@ -153,6 +153,7 @@ int main() {
     NepOmvormer &n = *new NepOmvormer; n.soc = 5000; NepOpslag o; auto &b = *maak(o, n);
     b.stap(true, true, IK, 0);
     CHECK(b.status == Status::NIET_GEVONDEN && n.schrijfacties == 0);
+    CHECK(b.open_poorten >= 1);
   }
   {  // laadpauze: elke minuut lezen wat de batterij levert, zonder te schrijven
     NepOmvormer &n = *new NepOmvormer; NepOpslag o; auto &b = *maak(o, n);

@@ -158,6 +158,7 @@ class Batterij {
   std::atomic<int> ontladen_w{0};
   std::atomic<int> grens{-1};  // laatst gelezen ontlaadstroom, 0,1 A
   std::atomic<uint32_t> gelezen_op{0};  // wanneer soc en ontladen_w gelezen zijn (nu van stap())
+  std::atomic<int> open_poorten{0};     // bij het laatste zoeken: toestellen met poort 502 open
   std::atomic<bool> volg{false};        // elke minuut uitlezen in plaats van om de 15: tijdens een laadpauze
 
   // Elke paar seconden, vanuit een eigen taak. aan: de schakelaar; vast: de auto laadt; eigen_ip: van het bordje, 0
@@ -299,6 +300,7 @@ class Batterij {
   // Geeft de verbinding terug waarmee hij gevonden is, zodat er niet meteen een tweede nodig is.
   std::unique_ptr<Modbus> zoek_(uint32_t eigen_ip, uint32_t &gevonden) {
     const uint32_t eigen = ntohl(eigen_ip), net = eigen & 0xFFFFFF00;
+    int gezien = 0;
     for (uint32_t van = 1; van < 255; van += 6) {
       pollfd p[6];
       uint32_t adres[6];
@@ -310,12 +312,12 @@ class Batterij {
         adres[n] = htonl(net | h);
         p[n++] = {fd, POLLOUT, 0};
       }
-      pauze_(400);
+      pauze_(800);  // wifi in slaapstand en ARP kosten soms meer dan 400 ms
       if (n > 0) poll(p, n, 0);
       std::unique_ptr<Modbus> open[6];
       for (int i = 0; i < n; i++) {
         if ((p[i].revents & POLLOUT) && Modbus::verbonden_(p[i].fd))
-          open[i] = std::make_unique<Modbus>(p[i].fd, timeout_ms_);
+          open[i] = std::make_unique<Modbus>(p[i].fd, timeout_ms_), gezien++;
         else
           close(p[i].fd);
       }
@@ -323,10 +325,12 @@ class Batterij {
         uint16_t w;
         if (open[i] && lees_batterij_(*open[i]) && open[i]->lees(3, REG_MAX_ONTLADEN, 1, &w)) {
           gevonden = adres[i];
+          open_poorten = gezien;
           return std::move(open[i]);
         }
       }
     }
+    open_poorten = gezien;
     return nullptr;
   }
 

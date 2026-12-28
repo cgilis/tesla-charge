@@ -58,6 +58,50 @@ int main() {
     for (int i = 0; i < 40; i++, t += 5 * S) a = p.pauze(t, -1500, 0, AUTO, 3000);
     CHECK(a == Actie::HERVAT);
   }
+  // Laadstroom met een nagebootste auto op 3 fasen. weigert_eerst: een waarde onder 5 A pas de tweede keer aannemen;
+  // meldt_5: dan toch 5 A melden; nooit_lager: helemaal niet onder 5 A gaan.
+  struct Auto {
+    bool weigert_eerst, meldt_5, nooit_lager;
+    int echt = 8, vorige = 0;
+    void zet(int a) {
+      echt = a >= 5 ? a : nooit_lager || (weigert_eerst && vorige != a) ? 5 : a;
+      vorige = a;
+    }
+    int gemeld() const { return meldt_5 && echt < 5 ? 5 : echt; }
+  };
+  auto speel = [&](Auto auto_, float huis, float piek, int sec, int &commandos, int *pauze_na) {
+    piek::Laadstroom l;
+    piek::Laadpauze p;
+    commandos = 0;
+    for (int s = 0; s < sec; s += 5) {
+      const uint32_t t = 0xFFFFFFFFu - 60000 + s * S;
+      const float net = huis + auto_.echt * 690;
+      const int a = l.kies(t, auto_.gemeld(), auto_.gemeld(), net, piek, 3);
+      if (pauze_na && *pauze_na < 0 && p.laadt(t, net, l.op_minimum(), piek) == Actie::PAUZEER) *pauze_na = s;
+      if (a) auto_.zet(a), commandos++;
+    }
+    return auto_.echt;
+  };
+  int n, na;
+  for (bool eerst : {false, true})
+    for (bool vijf : {false, true}) {
+      // de thuisbatterij laadt (3,23 kW met het huis erbij), max piek 6 kW: traag verder laden, geen pauze
+      na = -1;
+      int a = speel({eerst, vijf, false}, 3230, 6000, 1800, n, &na);
+      CHECK((a == 3 || a == 4) && 3230 + a * 690 <= 6000 && na == -1 && n <= 6);
+      // daarna is er weer plaats
+      CHECK(speel({eerst, vijf, false, 3}, 250, 6000, 600, n, nullptr) == 8);
+      // te veel, ook voor 3 A: wel pauzeren
+      na = -1;
+      speel({eerst, vijf, false}, 4500, 6000, 600, n, &na);
+      CHECK(na >= 140 && na <= 240);
+    }
+  // een auto die niet onder 5 A gaat: pauzeren zoals vroeger, zonder hem te bestoken
+  na = -1;
+  CHECK(speel({false, true, true}, 3230, 6000, 180, n, &na) == 5 && na >= 140 && na <= 180 && n <= 9);
+  // op 1 fase blijft 5 A het minimum
+  piek::Laadstroom een;
+  CHECK(een.kies(0, 8, 8, 9000, 5000, 1) == 5);
   printf(fouten ? "%d fouten\n" : "alles in orde\n", fouten);
   return fouten != 0;
 }
