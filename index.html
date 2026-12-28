@@ -3533,7 +3533,7 @@ if (new URLSearchParams(location.search).has("full")) {
       aan ? "Nog niet nagekeken. Na een herstart duurt dat enkele minuten." : "",
       "De omvormer zoeken op het netwerk …",
       Number(open) > 0
-        ? "Omvormer niet gevonden. Er is wel een toestel met Modbus TCP, maar het antwoordt niet zoals een Solis."
+        ? "Omvormer niet gevonden. Er is wel een toestel met Modbus TCP, maar het antwoordt niet zoals een Solis. Wat het wel antwoordt, staat in het logboek."
         : "Omvormer niet gevonden: geen enkel toestel op dit netwerk staat open voor Modbus TCP. Zet dat aan op de stick, en hang die op hetzelfde netwerk als het bordje.",
       `Omvormer gevonden op ${ip}: ${stand}.`,
       `De batterij wordt nu vastgehouden (${soc}%).`,
